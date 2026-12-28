@@ -40,32 +40,31 @@ impl Gate {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Ownership {
-    #[default]
-    Free,
-    Owned,
-    Override,
+pub fn spotify_identity(name: &str, session: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let session = session.to_ascii_lowercase();
+    name == "spotify.exe"
+        || name == "spotify"
+        || session.contains("spotifyab.spotifymusic")
+        || session.contains("\\spotify.exe")
+        || session.starts_with("spotify.exe")
+        || session.starts_with("spotifyab.")
+        || session.starts_with("spotify:")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    None(Ownership),
-    Mute,
-    Restore,
-}
-
-pub fn decide(busy: bool, owner: Ownership, is_muted: bool) -> Action {
-    use Action::*;
-    use Ownership::*;
-    match (busy, owner, is_muted) {
-        (false, Owned, true) => Restore,
-        (false, _, _) => None(Free),
-        (true, Owned, false) => None(Override),
-        (true, Owned, true) => None(Owned),
-        (true, Override, _) | (true, Free, true) => None(Override),
-        (true, Free, false) => Mute,
+pub fn ramp(current: f32, goal: f32, elapsed_ms: u64, duration_ms: u64) -> f32 {
+    if duration_ms == 0 {
+        return goal;
     }
+    let step = (elapsed_ms as f32 / duration_ms as f32).min(1.0);
+    if current < goal {
+        (current + step).min(goal)
+    } else {
+        (current - step).max(goal)
+    }
+}
+pub fn volume_matches(actual: f32, expected: f32) -> bool {
+    (actual - expected).abs() <= 0.012
 }
 
 #[cfg(test)]
@@ -95,31 +94,26 @@ mod tests {
         assert!(!g.update(2100, false));
     }
     #[test]
-    fn never_restore_preexisting_mute_or_override() {
-        assert_eq!(
-            decide(true, Ownership::Free, true),
-            Action::None(Ownership::Override)
-        );
-        assert_eq!(
-            decide(false, Ownership::Override, true),
-            Action::None(Ownership::Free)
-        );
-        assert_eq!(
-            decide(true, Ownership::Owned, false),
-            Action::None(Ownership::Override)
-        );
-        assert_eq!(
-            decide(true, Ownership::Override, false),
-            Action::None(Ownership::Override)
-        );
+    fn spotify_detection() {
+        assert!(spotify_identity("SPOTIFY.EXE", ""));
+        assert!(spotify_identity(
+            "backgroundtaskhost.exe",
+            "SpotifyAB.SpotifyMusic_abc!Spotify"
+        ));
+        assert!(spotify_identity(
+            "unknown.exe",
+            r"C:\Users\Test\Spotify\Spotify.exe%session"
+        ));
+        assert!(!spotify_identity("chrome.exe", "chrome"));
     }
     #[test]
-    fn restore_only_owned_mutes() {
-        assert_eq!(decide(true, Ownership::Free, false), Action::Mute);
-        assert_eq!(decide(false, Ownership::Owned, true), Action::Restore);
-        assert_eq!(
-            decide(false, Ownership::Free, true),
-            Action::None(Ownership::Free)
-        );
+    fn fade_can_reverse_and_clamp() {
+        let v = ramp(1.0, 0.0, 250, 1000);
+        assert!((v - 0.75).abs() < 0.001);
+        assert_eq!(ramp(v, 1.0, 500, 1000), 1.0);
+        assert_eq!(ramp(1.0, 0.2, 3000, 400), 0.2);
+        assert_eq!(ramp(0.5, 0.0, 1, 0), 0.0);
+        assert!(volume_matches(0.504, 0.5));
+        assert!(!volume_matches(0.6, 0.5));
     }
 }

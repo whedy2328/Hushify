@@ -1,0 +1,163 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    FadePause,
+    FadeOnly,
+    PauseOnly,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub enabled: bool,
+    pub mode: Mode,
+    pub threshold: f32,
+    pub poll_ms: u32,
+    pub attack_ms: u64,
+    pub release_ms: u64,
+    pub fade_out_ms: u64,
+    pub fade_in_ms: u64,
+    pub duck_percent: u32,
+    pub ignore: HashSet<String>,
+    pub only: HashSet<String>,
+    pub ignore_system: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: Mode::FadePause,
+            threshold: 0.015,
+            poll_ms: 120,
+            attack_ms: 240,
+            release_ms: 2000,
+            fade_out_ms: 450,
+            fade_in_ms: 650,
+            duck_percent: 0,
+            ignore: names("frame-rust.exe,frame-tools.exe,frame-worker.exe,frame-rust-worker.exe"),
+            only: HashSet::new(),
+            ignore_system: true,
+        }
+    }
+}
+
+pub fn names(s: &str) -> HashSet<String> {
+    s.split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+pub fn list(s: &HashSet<String>) -> String {
+    let mut v = s.iter().cloned().collect::<Vec<_>>();
+    v.sort();
+    v.join(", ")
+}
+fn bool_value(s: &str) -> bool {
+    matches!(s.to_ascii_lowercase().as_str(), "true" | "1" | "yes")
+}
+impl Config {
+    pub fn from_text(s: &str) -> Self {
+        let mut c = Self::default();
+        for line in s.lines() {
+            let Some((key, value)) = line.split('#').next().unwrap_or("").split_once('=') else {
+                continue;
+            };
+            let v = value.trim();
+            match key.trim() {
+                "enabled" => c.enabled = bool_value(v),
+                "mode" => {
+                    c.mode = match v {
+                        "fade_only" => Mode::FadeOnly,
+                        "pause_only" => Mode::PauseOnly,
+                        _ => Mode::FadePause,
+                    }
+                }
+                "ignore_system" => c.ignore_system = bool_value(v),
+                "ignore" => c.ignore = names(v),
+                "only" => c.only = names(v),
+                "threshold" => {
+                    if let Ok(n) = v.parse::<f32>() {
+                        if n.is_finite() {
+                            c.threshold = n.clamp(0.001, 1.0);
+                        }
+                    }
+                }
+                "poll_ms" => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        c.poll_ms = n.clamp(50, 1000);
+                    }
+                }
+                "attack_ms" => {
+                    if let Ok(n) = v.parse::<u64>() {
+                        c.attack_ms = n.min(10000);
+                    }
+                }
+                "release_ms" => {
+                    if let Ok(n) = v.parse::<u64>() {
+                        c.release_ms = n.clamp(100, 60000);
+                    }
+                }
+                "fade_out_ms" => {
+                    if let Ok(n) = v.parse::<u64>() {
+                        c.fade_out_ms = n.min(10000);
+                    }
+                }
+                "fade_in_ms" => {
+                    if let Ok(n) = v.parse::<u64>() {
+                        c.fade_in_ms = n.min(10000);
+                    }
+                }
+                "duck_percent" => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        c.duck_percent = n.min(100);
+                    }
+                }
+                _ => {}
+            }
+        }
+        c
+    }
+    pub fn to_text(&self) -> String {
+        let mode = match self.mode {
+            Mode::FadePause => "fade_pause",
+            Mode::FadeOnly => "fade_only",
+            Mode::PauseOnly => "pause_only",
+        };
+        format!("enabled={}\nmode={}\nthreshold={}\npoll_ms={}\nattack_ms={}\nrelease_ms={}\nfade_out_ms={}\nfade_in_ms={}\nduck_percent={}\nignore_system={}\nignore={}\nonly={}\n",
+            self.enabled,mode,self.threshold,self.poll_ms,self.attack_ms,self.release_ms,self.fade_out_ms,self.fade_in_ms,self.duck_percent,self.ignore_system,list(&self.ignore),list(&self.only))
+    }
+    pub fn read(p: &Path) -> Self {
+        fs::read_to_string(p)
+            .map(|s| Self::from_text(&s))
+            .unwrap_or_default()
+    }
+    pub fn save(&self, p: &Path) -> std::io::Result<()> {
+        fs::write(p, self.to_text())
+    }
+    pub fn allows(&self, name: &str) -> bool {
+        !self.ignore.contains(name) && (self.only.is_empty() || self.only.contains(name))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn roundtrip() {
+        let mut c = Config::default();
+        c.only = names("Chrome.exe, Game.exe");
+        c.mode = Mode::PauseOnly;
+        assert_eq!(c, Config::from_text(&c.to_text()));
+    }
+    #[test]
+    fn validation() {
+        let c=Config::from_text("threshold=NaN\npoll_ms=0\nduck_percent=200\nignore=chrome.exe\nonly=chrome.exe,game.exe");
+        assert_eq!(c.poll_ms, 50);
+        assert_eq!(c.duck_percent, 100);
+        assert!(!c.allows("chrome.exe"));
+        assert!(c.allows("game.exe"));
+        assert!(!c.allows("other.exe"));
+    }
+}

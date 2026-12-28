@@ -1,15 +1,16 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod config;
 mod policy;
-
+#[cfg(windows)]
+mod ui;
 #[cfg(windows)]
 mod windows_audio;
 
 #[cfg(windows)]
 fn main() {
-    windows_audio::run();
+    ui::run();
 }
-
 #[cfg(not(windows))]
 fn main() {
     println!("Hushify runs on Windows 10/11.");
