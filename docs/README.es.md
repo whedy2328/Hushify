@@ -6,11 +6,11 @@ Utilidad nativa y ligera para Windows escrita en Rust que pausa Spotify automát
 
 ## Descargar
 
-[Hushify v1.0.0 para Windows x64](../dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Hushify v1.0.0 para Windows x64](../dist/hushify.exe) (Windows 10/11)
 
-Extrae el archivo en una carpeta con permisos de escritura y ejecuta `hushify.exe`. Para actualizar, cierra la versión anterior desde la bandeja y reemplaza los archivos. Se conservan los ajustes. El ejecutable no está firmado.
+Descarga `hushify.exe` en una carpeta con permisos de escritura y ejecútalo. Para actualizar, cierra la versión anterior desde la bandeja y reemplaza el ejecutable. Se conservan los ajustes. El ejecutable no está firmado.
 
-El ZIP solo contiene el ejecutable; el icono y las traducciones están integrados. Los archivos de configuración se crean al guardar las preferencias.
+El icono y las traducciones están integrados en el EXE. Los archivos de configuración se crean al guardar las preferencias.
 
 ## Uso
 

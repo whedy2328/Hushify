@@ -6,11 +6,11 @@ Rust ile yazılmış hafif, yerel Windows aracı: başka bir uygulama ses çald�
 
 ## İndir
 
-[Windows x64 için Hushify v1.0.0](../dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Windows x64 için Hushify v1.0.0](../dist/hushify.exe) (Windows 10/11)
 
-Arşivi yazılabilir bir klasöre çıkarıp `hushify.exe` dosyasını çalıştırın. Güncellemeden önce eski sürümü tepsiden kapatıp dosyaları değiştirin. Ayarlar korunur. EXE imzasızdır.
+`hushify.exe` dosyasını yazılabilir bir klasöre indirip çalıştırın. Güncellemeden önce eski sürümü tepsiden kapatıp EXE dosyasını değiştirin. Ayarlar korunur. EXE imzasızdır.
 
-ZIP yalnızca çalıştırılabilir dosyayı içerir; simge ve çeviriler gömülüdür. Ayar dosyaları tercihler kaydedildiğinde oluşturulur.
+Simge ve çeviriler EXE dosyasına gömülüdür. Ayar dosyaları tercihler kaydedildiğinde oluşturulur.
 
 ## Kullanım
 

@@ -6,11 +6,11 @@ Utility nativa e leggera per Windows, scritta in Rust, che mette Spotify in paus
 
 ## Scarica
 
-[Hushify v1.0.0 per Windows x64](../dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Hushify v1.0.0 per Windows x64](../dist/hushify.exe) (Windows 10/11)
 
-Estrai l'archivio in una cartella scrivibile e avvia `hushify.exe`. Per aggiornare, chiudi la versione precedente dal tray e sostituisci i file. Le impostazioni restano salvate. L'eseguibile non è firmato.
+Scarica `hushify.exe` in una cartella scrivibile e avvialo. Per aggiornare, chiudi la versione precedente dal tray e sostituisci l’eseguibile. Le impostazioni restano salvate. L’eseguibile non è firmato.
 
-Lo ZIP contiene solo l'eseguibile; l'icona e le traduzioni sono integrate. I file delle impostazioni vengono creati quando si salvano le preferenze.
+L’icona e le traduzioni sono integrate nell’EXE. I file delle impostazioni vengono creati quando si salvano le preferenze.
 
 ## Uso
 

@@ -6,11 +6,11 @@ Utilitar Windows nativ și ușor, scris în Rust, care pune automat Spotify pe p
 
 ## Descărcare
 
-[Hushify v1.0.0 pentru Windows x64](../dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Hushify v1.0.0 pentru Windows x64](../dist/hushify.exe) (Windows 10/11)
 
-Extrage arhiva într-un dosar inscriptibil și rulează `hushify.exe`. Pentru actualizare, închide versiunea veche din tray și înlocuiește fișierele. Setările sunt păstrate. Executabilul nu este semnat.
+Descarcă `hushify.exe` într-un dosar inscriptibil și rulează-l. Pentru actualizare, închide versiunea veche din tray și înlocuiește executabilul. Setările sunt păstrate. Executabilul nu este semnat.
 
-Arhiva ZIP conține doar executabilul; pictograma și traducerile sunt încorporate. Fișierele de configurare apar la salvarea preferințelor.
+Pictograma și traducerile sunt încorporate în EXE. Fișierele de configurare apar la salvarea preferințelor.
 
 ## Utilizare
 

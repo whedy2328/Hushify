@@ -6,11 +6,11 @@ Utilitaire Windows natif et léger en Rust qui met automatiquement Spotify en pa
 
 ## Télécharger
 
-[Hushify v1.0.0 pour Windows x64](../dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Hushify v1.0.0 pour Windows x64](../dist/hushify.exe) (Windows 10/11)
 
-Décompressez l'archive dans un dossier accessible en écriture et lancez `hushify.exe`. Pour mettre à jour, quittez l'ancienne version via la zone de notification et remplacez les fichiers. Les réglages sont conservés. L'exécutable n'est pas signé.
+Téléchargez `hushify.exe` dans un dossier accessible en écriture et lancez-le. Pour mettre à jour, quittez l’ancienne version via la zone de notification et remplacez l’exécutable. Les réglages sont conservés. L’exécutable n’est pas signé.
 
-Le ZIP contient uniquement l'exécutable ; l'icône et les traductions sont intégrées. Les fichiers de configuration sont créés lors de l'enregistrement.
+L’icône et les traductions sont intégrées à l’EXE. Les fichiers de configuration sont créés lors de l’enregistrement.
 
 ## Utilisation
 

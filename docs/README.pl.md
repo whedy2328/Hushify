@@ -6,11 +6,11 @@ Lekka, natywna aplikacja Windows napisana w Rust, która automatycznie wstrzymuj
 
 ## Pobierz
 
-[Hushify v1.0.0 dla Windows x64](../dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Hushify v1.0.0 dla Windows x64](../dist/hushify.exe) (Windows 10/11)
 
-Rozpakuj do zapisywalnego folderu i uruchom `hushify.exe`. Przed aktualizacją zamknij starą wersję z zasobnika i zastąp pliki. Ustawienia zostaną zachowane. EXE nie jest podpisany.
+Pobierz `hushify.exe` do zapisywalnego folderu i uruchom go. Przed aktualizacją zamknij starą wersję z zasobnika i zastąp EXE. Ustawienia zostaną zachowane. EXE nie jest podpisany.
 
-ZIP zawiera tylko plik EXE; ikona i tłumaczenia są wbudowane. Pliki ustawień powstają podczas zapisywania preferencji.
+Ikona i tłumaczenia są wbudowane w EXE. Pliki ustawień powstają podczas zapisywania preferencji.
 
 ## Użycie
 

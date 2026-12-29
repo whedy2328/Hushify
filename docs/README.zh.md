@@ -6,11 +6,11 @@
 
 ## 下载
 
-[Hushify v1.0.0 Windows x64](../dist/Hushify-v1.0.0-Windows-x64.zip)（Windows 10/11）
+[Hushify v1.0.0 Windows x64](../dist/hushify.exe)（Windows 10/11）
 
-解压到可写入的文件夹并运行 `hushify.exe`。更新前通过托盘退出旧版本，再替换文件。设置会保留。可执行文件未签名。
+将 `hushify.exe` 下载到可写入的文件夹并运行。更新前通过托盘退出旧版本，再替换 EXE 文件。设置会保留。可执行文件未签名。
 
-ZIP 仅包含可执行文件，图标及翻译已内置。保存设置时会创建配置文件。
+图标及翻译已内置于 EXE。保存设置时会创建配置文件。
 
 ## 使用
 

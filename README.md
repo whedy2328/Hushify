@@ -6,11 +6,11 @@ Lightweight native Windows utility written in Rust that automatically pauses Spo
 
 ## Download
 
-[Hushify v1.0.0 for Windows x64](dist/Hushify-v1.0.0-Windows-x64.zip) (Windows 10/11)
+[Hushify v1.0.0 for Windows x64](dist/hushify.exe) (Windows 10/11)
 
-Extract the archive into a writable folder and run `hushify.exe`. To update, exit the previous version using its tray menu, then replace the files. Your settings are preserved. The executable is unsigned.
+Download `hushify.exe` to a writable folder and run it. To update, exit the previous version using its tray menu, then replace the executable. Your settings are preserved. The executable is unsigned.
 
-The ZIP contains only the executable; icons and translations are embedded. Settings files are generated when you save preferences.
+The EXE is self-contained; the icon and translations are embedded. Settings files are generated when you save preferences.
 
 ## Usage
 
