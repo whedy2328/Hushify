@@ -509,12 +509,60 @@ fn set_status(state: &State, text: String) {
         }
     }
 }
+// Request the same two operating-system mechanisms used by Windows Efficiency Mode.
+fn enable_efficiency(dir: &Path) {
+    if std::env::args().any(|a| a == "--normal-priority") {
+        log(
+            dir,
+            "Efficiency mode: bypassed via --normal-priority.",
+            false,
+        );
+        return;
+    }
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetPriorityClass, GetProcessInformation, ProcessPowerThrottling,
+        SetPriorityClass, SetProcessInformation, IDLE_PRIORITY_CLASS,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE,
+    };
+    unsafe {
+        let process = GetCurrentProcess();
+        let wanted = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        };
+        let size = std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+        let eco_result = SetProcessInformation(
+            process,
+            ProcessPowerThrottling,
+            (&wanted as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+            size,
+        );
+        let priority_result = SetPriorityClass(process, IDLE_PRIORITY_CLASS);
+        let mut actual = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ..Default::default()
+        };
+        let eco_read = GetProcessInformation(
+            process,
+            ProcessPowerThrottling,
+            (&mut actual as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
+            size,
+        );
+        let eco_confirmed = eco_read.is_ok()
+            && actual.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED != 0
+            && actual.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED != 0;
+        log(dir,&format!("Efficiency mode: EcoQoS request={}, verified={}, low priority request={}, verified={}.",eco_result.is_ok(),eco_confirmed,priority_result.is_ok(),GetPriorityClass(process)==IDLE_PRIORITY_CLASS.0),false);
+    }
+}
 pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf) {
     log(
         &dir,
-        "Hushify v0.3.4 starting. Local audio meters only.",
+        "Hushify v0.3.5 starting. Local audio meters only.",
         true,
     );
+    enable_efficiency(&dir);
     if let Err(e) = unsafe { worker_inner(&state, &stop, &dir) } {
         log(&dir, &format!("Audio backend error: {e}"), false);
         set_status(&state, format!("Audio backend error: {e}"));

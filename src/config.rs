@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-pub const RECOMMENDED_PEAK: f32 = 0.005;
-pub const RECOMMENDED_POLL_MS: u32 = 75;
-pub const RECOMMENDED_ATTACK_MS: u64 = 75;
-pub const RECOMMENDED_QUIET_MS: u64 = 500;
-pub const RECOMMENDED_FADE_OUT_MS: u64 = 150;
+pub const FIXED_PEAK: f32 = 0.0001;
+pub const FIXED_POLL_MS: u32 = 50;
+pub const FIXED_ATTACK_MS: u64 = 0;
+pub const FIXED_QUIET_MS: u64 = 0;
+pub const RECOMMENDED_FADE_OUT_MS: u64 = 200;
 pub const RECOMMENDED_FADE_IN_MS: u64 = 200;
 pub const RECOMMENDED_DUCK_PERCENT: u32 = 0;
 
@@ -40,10 +40,10 @@ impl Default for Config {
             enabled: true,
             autoplay: false,
             mode: Mode::FadePause,
-            threshold: RECOMMENDED_PEAK,
-            poll_ms: RECOMMENDED_POLL_MS,
-            attack_ms: RECOMMENDED_ATTACK_MS,
-            release_ms: RECOMMENDED_QUIET_MS,
+            threshold: FIXED_PEAK,
+            poll_ms: FIXED_POLL_MS,
+            attack_ms: FIXED_ATTACK_MS,
+            release_ms: FIXED_QUIET_MS,
             fade_out_ms: RECOMMENDED_FADE_OUT_MS,
             fade_in_ms: RECOMMENDED_FADE_IN_MS,
             duck_percent: RECOMMENDED_DUCK_PERCENT,
@@ -69,6 +69,12 @@ fn bool_value(s: &str) -> bool {
     matches!(s.to_ascii_lowercase().as_str(), "true" | "1" | "yes")
 }
 impl Config {
+    pub fn enforce_detection(&mut self) {
+        self.threshold = FIXED_PEAK;
+        self.poll_ms = FIXED_POLL_MS;
+        self.attack_ms = FIXED_ATTACK_MS;
+        self.release_ms = FIXED_QUIET_MS;
+    }
     pub fn from_text(s: &str) -> Self {
         let mut c = Self::default();
         let mut new_ignore_list = false;
@@ -91,28 +97,8 @@ impl Config {
                 "ignore_list_version" => new_ignore_list = v == "2",
                 "ignore" => c.ignore = names(v),
                 "only" => c.only = names(v),
-                "threshold" => {
-                    if let Ok(n) = v.parse::<f32>() {
-                        if n.is_finite() {
-                            c.threshold = n.clamp(0.0, 1.0);
-                        }
-                    }
-                }
-                "poll_ms" => {
-                    if let Ok(n) = v.parse::<u32>() {
-                        c.poll_ms = n.clamp(50, 1000);
-                    }
-                }
-                "attack_ms" => {
-                    if let Ok(n) = v.parse::<u64>() {
-                        c.attack_ms = n.min(10000);
-                    }
-                }
-                "release_ms" => {
-                    if let Ok(n) = v.parse::<u64>() {
-                        c.release_ms = n.min(60000);
-                    }
-                }
+                // Detection is intentionally fixed; older or edited INI values cannot override it.
+                "threshold" | "poll_ms" | "attack_ms" | "release_ms" => {}
                 "fade_out_ms" => {
                     if let Ok(n) = v.parse::<u64>() {
                         c.fade_out_ms = n.min(10000);
@@ -151,7 +137,7 @@ impl Config {
             Mode::PauseOnly => "pause_only",
         };
         format!("enabled={}\nautoplay={}\nmode={}\nthreshold={}\npoll_ms={}\nattack_ms={}\nrelease_ms={}\nfade_out_ms={}\nfade_in_ms={}\nduck_percent={}\nignore_system={}\nignore_list_version=2\nignore={}\nonly={}\n",
-            self.enabled,self.autoplay,mode,self.threshold,self.poll_ms,self.attack_ms,self.release_ms,self.fade_out_ms,self.fade_in_ms,self.duck_percent,self.ignore_system,list(&self.ignore),list(&self.only))
+            self.enabled,self.autoplay,mode,FIXED_PEAK,FIXED_POLL_MS,FIXED_ATTACK_MS,FIXED_QUIET_MS,self.fade_out_ms,self.fade_in_ms,self.duck_percent,self.ignore_system,list(&self.ignore),list(&self.only))
     }
     pub fn read(p: &Path) -> Self {
         fs::read_to_string(p)
@@ -190,7 +176,7 @@ mod tests {
         assert!(Config::default().ignore.is_empty());
     }
     #[test]
-    fn recommended_profile_matches_example_and_frame_tools_is_user_controlled() {
+    fn fixed_detection_matches_example_and_frame_tools_is_user_controlled() {
         let c = Config::default();
         assert_eq!(c, Config::from_text(include_str!("../settings.ini")));
         assert!(c.allows("frame-tools.exe"));
@@ -202,6 +188,17 @@ mod tests {
         assert!(!c.allows("frame-tools.exe"));
     }
     #[test]
+    fn detection_cannot_be_overridden_by_old_or_edited_ini() {
+        let c = Config::from_text(
+            "threshold=0.8\npoll_ms=999\nattack_ms=600\nrelease_ms=5000\nfade_in_ms=42",
+        );
+        assert_eq!(
+            (c.threshold, c.poll_ms, c.attack_ms, c.release_ms),
+            (FIXED_PEAK, FIXED_POLL_MS, FIXED_ATTACK_MS, FIXED_QUIET_MS)
+        );
+        assert_eq!(c.fade_in_ms, 42);
+    }
+    #[test]
     fn validation() {
         let c=Config::from_text("threshold=NaN\npoll_ms=0\nduck_percent=200\nignore=chrome.exe\nonly=chrome.exe,game.exe");
         assert_eq!(c.poll_ms, 50);
@@ -209,7 +206,7 @@ mod tests {
         let z = Config::from_text(
             "threshold=0\nattack_ms=0\nrelease_ms=0\nfade_out_ms=0\nfade_in_ms=0\n",
         );
-        assert_eq!(z.threshold, 0.0);
+        assert_eq!(z.threshold, FIXED_PEAK);
         assert_eq!(z.release_ms, 0);
         assert!(!z.autoplay);
         assert!(!c.allows("chrome.exe"));

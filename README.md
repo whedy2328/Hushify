@@ -5,7 +5,7 @@ network calls, audio recording, Spotify login, admin privileges or extra runtime
 
 ## Download
 
-[Hushify v0.3.4 for Windows x64](dist/Hushify-v0.3.4-Windows-x64.zip)
+[Hushify v0.3.5 for Windows x64](dist/Hushify-v0.3.5-Windows-x64.zip)
 
 **Updating:** exit the old version from its tray icon or via `stop.cmd`. Unzip the
 new archive into the same folder; it contains `settings.example.ini` instead of
@@ -15,17 +15,14 @@ replacing your existing `settings.ini`. Launch `hushify.exe`. The app is unsigne
 
 - Windows 11-inspired dark native settings window, custom icon and notification-area tray.
 - English/Russian switch in the header; language choice is saved separately.
-- Hover over any control or numeric label for a bilingual explanation. Live amber warnings advise against extreme values without blocking them; red warnings identify invalid input before Apply.
+- Hover over any control or numeric label for a bilingual explanation. Invalid input is indicated in red before Apply; valid values (including zero) have no warning.
 - Aligned cards and supersampled switch/indicator edges without a graphics engine.
 - Optional one-shot Spotify auto-play at Hushify startup (off by default).
 - Close or Hide to tray keeps audio monitoring running. Click the tray icon to open
   settings; right-click and choose Exit to restore the audio and stop.
 - Start with Windows is optional, applied immediately when you click Apply.
 - Three modes: fade out, then pause (default); fade-only / duck; immediate pause.
-- Smooth fade-out and fade-in, configurable remaining volume, minimum sound level,
-  duration before interruption and quiet delay. Zero is supported for all detection/fade
-  durations and threshold. Zero sensitivity still ignores absolute silence; non-zero
-  settings are recommended to prevent rapid interruptions.
+- Fixed audio detection at 0.01% peak, no additional attack or quiet delay, and 50 ms audio sampling. Fade-out, fade-in and remaining volume are configurable. Zero fade duration is valid.
 - Include/ignore lists of process names; system sounds are ignored by default. Editable application filters begin empty, with gray examples that are not actual rules. Older full wallpaper presets are removed automatically while custom exclusions are preserved. No third-party executable is excluded automatically. A repeated-interruption guard can suggest adding one to your editable ignore list.
 - Detects desktop Spotify using both the executable and audio session identifiers,
   and excludes Spotify-related sessions from competing audio detection.
@@ -100,10 +97,8 @@ Hushify автоматически снижает громкость Spotify п�
 - **Автовоспроизведение:** включите отдельный переключатель и нажмите
   «Применить». При следующем запуске Hushify попробует открыть Spotify и
   продолжить последний доступный трек; эта функция выключена по умолчанию.
-- **Подсказки:** наведите указатель на поле, название параметра или переключатель. Жёлтое предупреждение советует подходящее значение; красное означает недопустимый ввод.
-- **Нулевые значения:** 0 мс = без задержки, 0% чувствительности = любой
-  ненулевой сигнал. Для комфортного прослушивания рекомендуются ненулевые
-  значения, например 0,5% и ожидание тишины 500 мс.
+- **Подсказки:** наведите указатель на поле, название параметра или переключатель. Красная индикация означает недопустимый ввод.
+- **Обнаружение:** фиксированные 0,01%, 0 мс, 0 мс; справа можно менять переходы. Ноль — допустимое значение.
 - **Фильтры:** если звук приглушается неожиданно, проверьте последнее
   срабатывание в панели состояния или Hushify.log и добавьте приложение
   в исключения. Серые примеры внутри пустых полей — только подсказки, а не реальные правила.
@@ -111,27 +106,26 @@ Hushify автоматически снижает громкость Spotify п�
 
 
 
-## Recommended fast profile / Рекомендованный быстрый профиль
+## Fixed detection and editable transitions / Фиксированное обнаружение и переходы
 
-| Setting / Параметр | Default |
+| Setting / Параметр | Value / Значение |
 |---|---:|
-| Audio peak / Чувствительность | 0.5% |
-| Sampling / Опрос | 75 ms |
-| Minimum competing sound / Мин. звук | 75 ms |
-| Quiet delay / Ожидание | 500 ms |
-| Fade out / Затухание | 150 ms |
-| Fade in / Возврат | 200 ms |
-| Remaining volume / Остаток звука | 0% |
+| Audio peak / Чувствительность (fixed) | 0.01% |
+| Sampling / Опрос (fixed) | 50 ms |
+| Minimum competing sound / Мин. звук (fixed) | 0 ms |
+| Quiet delay / Ожидание (fixed) | 0 ms |
+| Fade out / Затухание (default) | 200 ms |
+| Fade in / Возврат (default) | 200 ms |
+| Remaining volume / Остаток звука (default) | 0% |
 
-These are fast, practical starting values rather than measured end-to-end latency.
-The Defaults button restores the numeric settings and sampling interval without
-changing your mode, startup settings, or filters. Click Apply to save them.
-Longer quiet delays can be useful for videos with silent gaps. Third-party
-applications are never auto-excluded.
+Detection follows the fixed profile above; changes to these four keys in an old
+or edited INI are ignored. The Defaults button resets only the three transition
+settings on the right, and preserves filters, playback mode and startup choices.
+Actual reaction time includes Windows audio sampling and OS scheduling.
 
-Кнопка «По умолчанию» загружает этот профиль без изменения режима и фильтров.
-Ранее сохранённые значения не перезаписываются автоматически. При просмотре
-видео длительную тишину можно настроить отдельно. Ни одно стороннее приложение не исключается автоматически.
+Обнаружение фиксировано; изменения этих параметров в settings.ini игнорируются.
+Кнопка «По умолчанию» сбрасывает только три настройки переходов справа.
+Красная индикация предупреждает только о недопустимом вводе.
 
 ## Frequent interruption guard / Частые прерывания
 
@@ -142,11 +136,26 @@ seconds. Longer interruptions, longer gaps, or mixed causes reset the sequence.
 The guard observes actual Spotify audio episodes, not continuous playback.
 The user chooses Exclude or Not now; only Exclude changes the editable ignore
 list. After either decision, prompts for that app are limited to once every
-five minutes. When the main window is hidden, an optional native notification
-and the tray menu expose the question without forcing a window open.
+five minutes. When the guard triggers, Hushify restores the main window from the tray, requests foreground focus and taskbar flashing, and presents a topmost Windows confirmation dialog. Windows may limit focus changes in some exclusive fullscreen applications.
 
 Если одно приложение вызовет восемь коротких прерываний за 20 секунд, Hushify
 предложит добавить его в исключения. Длительность каждого цикла и пауза между
 циклами должны быть не более двух секунд. Продолжительный звук, длинный перерыв
 или разные приложения сбрасывают счётчик. Вы можете принять или отклонить
-предложение; без согласия исключения не изменяются. Вопрос доступен и в трее.
+предложение; без согласия исключения не изменяются. При срабатывании окно Hushify восстанавливается из трея, мигает на панели задач и открывает диалог поверх окон.
+
+
+## Windows efficiency mode
+
+At startup Hushify requests EcoQoS execution-speed throttling and the low/idle
+CPU priority for its own process. The startup log records Windows API results
+and readback when available. It does not change Spotify or other applications'
+priority; it does not request timer-resolution throttling. On Windows 11,
+Task Manager may show the Efficiency mode leaf. Under heavy CPU contention,
+low priority may increase audio monitoring delay; launch with
+`hushify.exe --normal-priority` to skip both requests for troubleshooting.
+
+При запуске Hushify запрашивает EcoQoS и низкий приоритет своего процесса.
+Результаты Windows API фиксируются в Hushify.log. При полной загрузке CPU
+реакция может стать медленнее; для проверки можно запустить
+`hushify.exe --normal-priority`, чтобы не включать этот режим.
