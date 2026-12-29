@@ -14,15 +14,15 @@ Pictograma și traducerile sunt încorporate în EXE. Fișierele de configurare 
 
 ## Utilizare
 
-- **Pauză automată:** activează și aplică. Hushify reia doar pauzele inițiate de el; Spotify gestionează tranzițiile audio.
+- **Pauză automată:** Hushify pune Spotify automat în pauză, ignoră sunetele de sistem Windows și reia doar pauzele inițiate de el.
 - **Pornire:** opțional, Hushify pornește ascuns. Redarea automată așteaptă Spotify deja pornit; configurează separat pornirea Spotify.
 - **Filtre:** nume EXE separate prin virgule. Excluderile au prioritate, o listă de permisiuni goală permite restul aplicațiilor. Exemplele gri nu sunt reguli.
 - **Întreruperi frecvente:** trei pauze ale aceleiași aplicații într-o secundă afișează un dialog deasupra ferestrelor. Alegi dacă o excluzi.
 - **Limbă:** la prima pornire este detectată limba Windows, cu engleza ca rezervă. Ambele ferestre oferă 14 limbi și rețin alegerea manuală.
-- **Ieșire:** din fereastră sau tray; ascunderea ferestrei continuă monitorizarea.
+- **Ieșire:** Ieșire din fereastră sau tray. Dacă minimizarea în tray la închidere este activă, X ascunde fereastra; altfel închide Hushify.
 - **Temă:** interfața și meniul de limbă urmează automat tema luminoasă sau întunecată a aplicațiilor Windows.
 
-Prag fix 0,01%, eșantionare la 50 ms, fără întârzieri suplimentare. Reacția depinde de Windows și Spotify. EcoQoS și prioritate joasă; folosește `hushify.exe --normal-priority` pentru diagnosticarea întârzierii. Este necesar Spotify desktop local cu sesiune media Windows. Spotify web și Spotify Connect la distanță nu sunt acceptate. Sunetul nu este înregistrat, transmis sau modificat.
+În setările avansate poți modifica sensibilitatea, durata minimă a sunetului, timpul de liniște și filtrele. Implicit: 0,05%, sunet minim 0 ms, liniște 100 ms; eșantionare 50 ms. Reacția depinde de Windows și Spotify. EcoQoS și prioritate joasă; folosește `hushify.exe --normal-priority` pentru diagnosticarea întârzierii. Este necesar Spotify desktop local cu sesiune media Windows. Spotify web și Spotify Connect la distanță nu sunt acceptate. Sunetul nu este înregistrat, transmis sau modificat.
 
 ## Compilare
 

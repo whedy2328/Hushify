@@ -20,9 +20,60 @@ pub fn should_pause(
 pub fn should_resume(owned: bool, paused: bool) -> bool {
     owned && paused
 }
+#[derive(Default, Debug)]
+pub struct DetectionGate {
+    busy: bool,
+    audible_since: Option<u64>,
+    quiet_since: Option<u64>,
+}
+impl DetectionGate {
+    pub fn update(&mut self, now: u64, audible: bool, min_ms: u32, quiet_ms: u32) -> bool {
+        if audible {
+            self.quiet_since = None;
+            let since = *self.audible_since.get_or_insert(now);
+            if now.saturating_sub(since) >= min_ms as u64 {
+                self.busy = true;
+            }
+        } else {
+            self.audible_since = None;
+            if self.busy {
+                let since = *self.quiet_since.get_or_insert(now);
+                if now.saturating_sub(since) >= quiet_ms as u64 {
+                    self.busy = false;
+                    self.quiet_since = None;
+                }
+            }
+        }
+        self.busy
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activation_and_quiet_intervals_are_independent() {
+        let mut d = DetectionGate::default();
+        assert!(!d.update(0, true, 120, 100));
+        assert!(!d.update(119, true, 120, 100));
+        assert!(d.update(120, true, 120, 100));
+        assert!(d.update(150, false, 120, 100));
+        assert!(d.update(249, false, 120, 100));
+        assert!(!d.update(250, false, 120, 100));
+    }
+    #[test]
+    fn zero_intervals_and_short_interruptions() {
+        let mut d = DetectionGate::default();
+        assert!(!d.update(0, true, 50, 100));
+        assert!(!d.update(20, false, 50, 100));
+        assert!(!d.update(30, true, 50, 100));
+        assert!(d.update(80, true, 50, 100));
+        assert!(d.update(90, false, 50, 100));
+        assert!(d.update(100, true, 50, 100));
+        assert!(d.update(200, false, 50, 100));
+        assert!(!d.update(300, false, 50, 100));
+        assert!(d.update(310, true, 0, 0));
+        assert!(!d.update(311, false, 0, 0));
+    }
     #[test]
     fn spotify_identity_handles_store_and_native_client() {
         assert!(spotify_identity("SPOTIFY.EXE", ""));

@@ -14,15 +14,15 @@ Symbol und Übersetzungen sind in die EXE eingebettet. Einstellungsdateien werde
 
 ## Verwendung
 
-- **Automatische Pause:** aktivieren und übernehmen. Hushify setzt nur eigene Pausen fort; Spotify steuert seine Audioübergänge.
+- **Automatische Pause:** Hushify pausiert Spotify automatisch, ignoriert Windows-Systemtöne und setzt nur eigene Pausen fort; Spotify steuert die Audioübergänge.
 - **Autostart:** Hushify kann verborgen starten. Autoplay wartet auf bereits gestartetes Spotify; dessen Autostart separat einrichten.
 - **Filter:** EXE-Namen durch Kommas trennen. Ausnahmen haben Vorrang. Eine leere Erlaubnisliste lässt alle übrigen Apps zu. Graue Beispiele sind keine Regeln.
 - **Häufige Unterbrechungen:** Drei Pausen derselben App in einer Sekunde öffnen einen Dialog im Vordergrund. Du entscheidest über das Ausschließen.
 - **Sprache:** Beim ersten Start wird die Windows-Sprache gewählt, sonst Englisch als Ersatz. Beide Fenster bieten 14 Sprachen und speichern die Auswahl.
-- **Beenden:** über Fenster oder Infobereich; Schließen des Fensters lässt die Überwachung weiterlaufen.
+- **Beenden:** Über Fenster oder Infobereich beenden. Ist „Beim Schließen in den Infobereich“ aktiv, blendet X das Fenster aus, sonst beendet X Hushify.
 - **Design:** Oberfläche und Sprachmenü folgen automatisch dem hellen oder dunklen Windows-App-Modus.
 
-Fester Schwellenwert 0,01 %, Abtastung alle 50 ms ohne zusätzliche Verzögerungen. Die Reaktionszeit hängt von Windows und Spotify ab. EcoQoS und niedrige Priorität; `hushify.exe --normal-priority` zur Latenzdiagnose. Lokales Desktop-Spotify mit Windows-Mediensitzung erforderlich. Web-Spotify und entferntes Spotify Connect werden nicht unterstützt. Ton wird weder aufgenommen, übertragen noch verändert.
+Unter erweiterten Einstellungen sind Empfindlichkeit, Mindesttondauer, Wartezeit nach Stille und App-Filter einstellbar. Standard: 0,05 % Schwelle, 0 ms Mindestton, 100 ms Stille; 50 ms Abtastung. Die Reaktionszeit hängt von Windows und Spotify ab. EcoQoS und niedrige Priorität; `hushify.exe --normal-priority` zur Latenzdiagnose. Lokales Desktop-Spotify mit Windows-Mediensitzung erforderlich. Web-Spotify und entferntes Spotify Connect werden nicht unterstützt. Ton wird weder aufgenommen, übertragen noch verändert.
 
 ## Kompilieren
 

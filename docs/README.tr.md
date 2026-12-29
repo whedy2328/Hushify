@@ -14,15 +14,15 @@ Simge ve çeviriler EXE dosyasına gömülüdür. Ayar dosyaları tercihler kayd
 
 ## Kullanım
 
-- **Otomatik duraklatma:** etkinleştirip uygulayın. Hushify yalnız kendi duraklatmasını sürdürür; ses geçişlerini Spotify yönetir.
+- **Otomatik duraklatma:** Hushify Spotify'ı otomatik olarak duraklatır, Windows sistem seslerini yok sayar ve yalnız kendi duraklatmasını sürdürür.
 - **Başlangıç:** Hushify gizli başlayabilir. Otomatik oynatma zaten açık Spotify'ı bekler; Spotify'ın kendi başlangıç ayarını ayrıca yapılandırın.
 - **Filtreler:** EXE adlarını virgülle ayırın. Hariç tutma önceliklidir; boş izin listesi diğer uygulamaları kabul eder. Gri örnekler kural değildir.
 - **Sık kesintiler:** bir uygulamanın bir saniyedeki üç duraklatması ön planda iletişim kutusu açar. Hariç tutmaya siz karar verirsiniz.
 - **Dil:** ilk açılışta Windows dili algılanır; desteklenmiyorsa İngilizce kullanılır. İki pencerede de 14 dil bulunur ve seçim kaydedilir.
-- **Çıkış:** pencere veya tepsiden; pencereyi gizlemek izlemeyi sürdürür.
+- **Çıkış:** Pencere veya tepsiden çıkın. Tepsiye küçültme açıksa X pencereyi gizler; kapalıysa Hushify'ı sonlandırır.
 - **Tema:** arayüz ve dil menüsü Windows uygulamalarının açık veya koyu temasını otomatik olarak izler.
 
-Sabit %0,01 eşik, 50 ms örnekleme, ek bekleme yok. Tepki süresi Windows ve Spotify'a bağlıdır. EcoQoS ve düşük öncelik; gecikme sorunlarında `hushify.exe --normal-priority` kullanın. Windows medya oturumu olan yerel Spotify masaüstü gerekir. Web Spotify ve uzak Spotify Connect desteklenmez. Ses kaydedilmez, aktarılmaz veya değiştirilmez.
+Gelişmiş ayarlarda hassasiyet, minimum ses süresi, sessizlik beklemesi ve filtreleri ayarlayın. Varsayılan: %0,05, minimum ses 0 ms, sessizlik 100 ms; örnekleme 50 ms. Tepki süresi Windows ve Spotify'a bağlıdır. EcoQoS ve düşük öncelik; gecikme sorunlarında `hushify.exe --normal-priority` kullanın. Windows medya oturumu olan yerel Spotify masaüstü gerekir. Web Spotify ve uzak Spotify Connect desteklenmez. Ses kaydedilmez, aktarılmaz veya değiştirilmez.
 
 ## Derleme
 

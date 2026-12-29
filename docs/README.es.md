@@ -14,15 +14,15 @@ El icono y las traducciones están integrados en el EXE. Los archivos de configu
 
 ## Uso
 
-- **Pausa automática:** activa y aplica. Hushify reanuda solo su propia pausa; Spotify gestiona las transiciones de audio.
+- **Pausa automática:** Hushify pausa Spotify automáticamente, ignora los sonidos del sistema Windows y reanuda solo su propia pausa; Spotify gestiona las transiciones.
 - **Inicio:** Hushify puede iniciarse oculto. La reproducción automática espera Spotify ya abierto; configura por separado el inicio de Spotify.
 - **Filtros:** nombres EXE separados por comas. Las exclusiones tienen prioridad; una lista de permitidos vacía admite las demás apps. Los ejemplos grises no son reglas.
 - **Interrupciones frecuentes:** tres pausas de una misma app en un segundo abren un diálogo en primer plano. Tú decides si excluirla.
 - **Idioma:** se detecta el idioma de Windows al iniciar por primera vez, con inglés como alternativa. Ambas ventanas ofrecen 14 idiomas y guardan la elección.
-- **Salir:** desde la ventana o bandeja; ocultar mantiene la monitorización.
+- **Salir:** Desde la ventana o bandeja. Si Cerrar a la bandeja está activado, X oculta la ventana; de lo contrario, sale de Hushify.
 - **Tema:** la interfaz y el menú de idiomas siguen automáticamente el modo claro u oscuro de las aplicaciones de Windows.
 
-Umbral fijo de 0,01 %, muestreo cada 50 ms sin esperas adicionales. La respuesta depende de Windows y Spotify. EcoQoS y prioridad baja; `hushify.exe --normal-priority` para diagnosticar latencia. Requiere Spotify de escritorio local con sesión multimedia Windows. No admite Spotify web ni Spotify Connect remoto. El audio no se graba, transmite ni modifica.
+En Ajustes avanzados configura la sensibilidad, duración mínima del sonido, espera de silencio y filtros. Valores predeterminados: 0,05 %, 0 ms de sonido mínimo y 100 ms de silencio; muestreo de 50 ms. La respuesta depende de Windows y Spotify. EcoQoS y prioridad baja; `hushify.exe --normal-priority` para diagnosticar latencia. Requiere Spotify de escritorio local con sesión multimedia Windows. No admite Spotify web ni Spotify Connect remoto. El audio no se graba, transmite ni modifica.
 
 ## Compilar
 

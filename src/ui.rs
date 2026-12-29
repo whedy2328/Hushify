@@ -1,4 +1,4 @@
-use crate::config::{list, names, Config};
+use crate::config::{list, names, parse_delay, parse_sensitivity, sensitivity_text, Config};
 use crate::i18n::{local_status, Lang, LANGS};
 use crate::repeat_guard::Notice;
 use crate::windows_audio::{self, executable_dir, Shared, State};
@@ -35,11 +35,11 @@ const CLASS: PCWSTR = w!("HushifySettingsWindow");
 const EVENT: PCWSTR = w!("Local\\Hushify.Stop.v1");
 const TRAY: u32 = WM_APP + 10;
 const SHOW: u32 = WM_APP + 11;
-const ENABLE: i32 = 100;
+const CLOSE_TO_TRAY: i32 = 100;
 const AUTOSTART: i32 = 101;
 const IGNORE: i32 = 109;
 const ONLY: i32 = 110;
-const SYS: i32 = 111;
+const ADVANCED: i32 = 111;
 const STATUS: i32 = 112;
 const APPLY: i32 = 113;
 const ACCEPT_NOTICE: i32 = 149;
@@ -63,6 +63,28 @@ const HEADER: i32 = 130;
 const TAG: i32 = 131;
 const GENERAL: i32 = 132;
 const FILTERS: i32 = 136;
+const DETECTION: i32 = 137;
+const SENSITIVITY_L: i32 = 138;
+const MIN_SOUND_L: i32 = 139;
+const QUIET_L: i32 = 140;
+const SENSITIVITY: i32 = 145;
+const MIN_SOUND: i32 = 146;
+const QUIET: i32 = 147;
+const ADVANCED_IDS: [i32; 11] = [
+    DETECTION,
+    SENSITIVITY_L,
+    MIN_SOUND_L,
+    QUIET_L,
+    SENSITIVITY,
+    MIN_SOUND,
+    QUIET,
+    FILTERS,
+    IGNORE_L,
+    IGNORE,
+    ONLY_L,
+];
+const COMPACT_HEIGHT: i32 = 417;
+const EXPANDED_HEIGHT: i32 = 717;
 const IGNORE_L: i32 = 143;
 const ONLY_L: i32 = 144;
 const TIMER: usize = 1;
@@ -297,10 +319,10 @@ struct Ui {
     question_open: Cell<bool>,
     lang: Cell<Lang>,
     automatic_lang: Cell<bool>,
-    enabled: Cell<bool>,
+    close_to_tray: Cell<bool>,
+    advanced: Cell<bool>,
     autostart: Cell<bool>,
     autoplay: Cell<bool>,
-    system: Cell<bool>,
     theme: Theme,
     tooltip: RefCell<Option<Tooltip>>,
 }
@@ -413,7 +435,11 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         (HEADER, "Hushify", "Hushify"),
         (TAG, "Automatic Spotify pause", "Автопауза Spotify"),
         (GENERAL, "General", "Основное"),
-        (ENABLE, "Automatic pause", "Автоматическая пауза"),
+        (
+            CLOSE_TO_TRAY,
+            "Close to tray",
+            "Сворачивать в трей при закрытии",
+        ),
         (AUTOSTART, "Start with Windows", "Запуск вместе с Windows"),
         (
             AUTOPLAY,
@@ -426,7 +452,10 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             "При желании включите автозапуск в настройках Spotify.",
         ),
         (FILTERS, "App filters", "Фильтры приложений"),
-        (SYS, "Ignore Windows sounds", "Игнорировать звуки Windows"),
+        (DETECTION, "Detection", "Обнаружение"),
+        (SENSITIVITY_L, "Sensitivity (%)", "Чувствительность (%)"),
+        (MIN_SOUND_L, "Minimum sound (ms)", "Мин. звук (мс)"),
+        (QUIET_L, "Resume after quiet (ms)", "Ожидание (мс)"),
         (
             IGNORE_L,
             "Ignore apps (comma-separated .exe names)",
@@ -472,6 +501,7 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         LANG_PICK,
         &format!("{} ▾", l.code().to_ascii_uppercase()),
     );
+    translate_advanced(hwnd, ui);
     update_status(hwnd, ui, true);
     let _ = InvalidateRect(Some(hwnd), None, true);
 }
@@ -485,21 +515,141 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     button(hwnd, ACCEPT_NOTICE, 271, 79, 86, 36, t.font);
     button(hwnd, DISMISS_NOTICE, 363, 79, 90, 36, t.font);
     label(hwnd, GENERAL, 27, 141, 416, 22, t.section);
-    button(hwnd, ENABLE, 27, 166, 416, 34, t.font);
-    button(hwnd, AUTOSTART, 27, 200, 416, 34, t.font);
-    button(hwnd, AUTOPLAY, 27, 234, 416, 34, t.font);
-    label(hwnd, AUTOPLAY_HINT, 35, 269, 404, 37, t.small);
-    label(hwnd, FILTERS, 27, 320, 416, 24, t.section);
-    button(hwnd, SYS, 27, 346, 416, 33, t.font);
-    label(hwnd, IGNORE_L, 27, 384, 416, 22, t.small);
-    edit(hwnd, IGNORE, &list(&c.ignore), 36, 409, 400, 24, t.font);
-    label(hwnd, ONLY_L, 27, 440, 416, 22, t.small);
-    edit(hwnd, ONLY, &list(&c.only), 36, 465, 400, 24, t.font);
-    button(hwnd, APPLY, 20, 508, 138, 39, t.font);
-    button(hwnd, HIDE, 166, 508, 138, 39, t.font);
-    button(hwnd, EXIT, 312, 508, 138, 39, t.font);
+    button(hwnd, AUTOSTART, 27, 166, 416, 34, t.font);
+    button(hwnd, AUTOPLAY, 27, 200, 416, 34, t.font);
+    label(hwnd, AUTOPLAY_HINT, 35, 235, 404, 37, t.small);
+    button(hwnd, CLOSE_TO_TRAY, 27, 272, 416, 32, t.font);
+    button(hwnd, ADVANCED, 20, 318, 430, 38, t.font);
+    label(hwnd, DETECTION, 27, 372, 416, 24, t.section);
+    label(hwnd, SENSITIVITY_L, 27, 402, 280, 25, t.font);
+    edit(
+        hwnd,
+        SENSITIVITY,
+        &sensitivity_text(c.sensitivity),
+        327,
+        402,
+        104,
+        24,
+        t.font,
+    );
+    label(hwnd, MIN_SOUND_L, 27, 434, 280, 25, t.font);
+    edit(
+        hwnd,
+        MIN_SOUND,
+        &c.min_sound_ms.to_string(),
+        327,
+        434,
+        104,
+        24,
+        t.font,
+    );
+    label(hwnd, QUIET_L, 27, 466, 280, 25, t.font);
+    edit(
+        hwnd,
+        QUIET,
+        &c.quiet_ms.to_string(),
+        327,
+        466,
+        104,
+        24,
+        t.font,
+    );
+    label(hwnd, FILTERS, 27, 523, 416, 24, t.section);
+    label(hwnd, IGNORE_L, 27, 549, 416, 22, t.small);
+    edit(hwnd, IGNORE, &list(&c.ignore), 36, 574, 400, 24, t.font);
+    label(hwnd, ONLY_L, 27, 605, 416, 22, t.small);
+    edit(hwnd, ONLY, &list(&c.only), 36, 630, 400, 24, t.font);
+    button(hwnd, APPLY, 20, 366, 138, 39, t.font);
+    button(hwnd, HIDE, 166, 366, 138, 39, t.font);
+    button(hwnd, EXIT, 312, 366, 138, 39, t.font);
+    layout_advanced(hwnd, ui, false);
     translate(hwnd, ui);
     install_tooltips(hwnd, ui);
+}
+unsafe fn translate_advanced(hwnd: HWND, ui: &Ui) {
+    let l = ui.lang.get();
+    let name = l.text("Advanced settings", "Продвинутые параметры");
+    put(
+        hwnd,
+        ADVANCED,
+        &format!("{}  {}", name, if ui.advanced.get() { "▴" } else { "▾" }),
+    );
+}
+unsafe fn layout_advanced(hwnd: HWND, ui: &Ui, resize: bool) {
+    let expanded = ui.advanced.get();
+    for id in ADVANCED_IDS.into_iter().chain([ONLY]) {
+        if let Some(h) = item(hwnd, id) {
+            let _ = ShowWindow(h, if expanded { SW_SHOW } else { SW_HIDE });
+        }
+    }
+    let y = if expanded { 668 } else { 366 };
+    for (id, x) in [(APPLY, 20), (HIDE, 166), (EXIT, 312)] {
+        if let Some(h) = item(hwnd, id) {
+            let _ = SetWindowPos(
+                h,
+                None,
+                x,
+                layout_y(y),
+                138,
+                layout_y(39),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+    if resize {
+        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        let mut frame = rect(
+            0,
+            0,
+            470,
+            layout_y(if expanded {
+                EXPANDED_HEIGHT
+            } else {
+                COMPACT_HEIGHT
+            }),
+        );
+        let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE(0));
+        let height = frame.bottom - frame.top;
+        let mut pos = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut pos);
+        let mut monitor = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut top = pos.top;
+        if GetMonitorInfoW(
+            MonitorFromRect(&pos, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .as_bool()
+        {
+            top = top.clamp(
+                monitor.rcWork.top,
+                (monitor.rcWork.bottom - height).max(monitor.rcWork.top),
+            );
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            pos.left,
+            top,
+            frame.right - frame.left,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    translate_advanced(hwnd, ui);
+    let _ = InvalidateRect(Some(hwnd), None, true);
+}
+unsafe fn valid_number(hwnd: HWND, id: i32) -> bool {
+    if id == SENSITIVITY {
+        parse_sensitivity(&read(hwnd, id)).is_some()
+    } else {
+        parse_delay(&read(hwnd, id)).is_some()
+    }
+}
+fn invalid_border() -> COLORREF {
+    palette(rgb(244, 103, 103), rgb(184, 40, 52))
 }
 unsafe fn round(dc: HDC, r: RECT, fill: COLORREF, border: COLORREF, radius: i32) {
     let brush = CreateSolidBrush(fill);
@@ -544,9 +694,25 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
         card(),
     );
     round(dc, layout_rect(16, 134, 454, 310), card(), border(), 12);
-    round(dc, layout_rect(16, 314, 454, 496), card(), border(), 12);
-    round(dc, layout_rect(27, 404, 443, 437), field(), border(), 7);
-    round(dc, layout_rect(27, 460, 443, 493), field(), border(), 7);
+    if ui.advanced.get() {
+        round(dc, layout_rect(16, 364, 454, 509), card(), border(), 12);
+        for (id, y) in [(SENSITIVITY, 397), (MIN_SOUND, 429), (QUIET, 461)] {
+            round(
+                dc,
+                layout_rect(319, y, 439, y + 33),
+                field(),
+                if valid_number(hwnd, id) {
+                    border()
+                } else {
+                    invalid_border()
+                },
+                7,
+            );
+        }
+        round(dc, layout_rect(16, 515, 454, 660), card(), border(), 12);
+        round(dc, layout_rect(27, 569, 443, 602), field(), border(), 7);
+        round(dc, layout_rect(27, 625, 443, 658), field(), border(), 7);
+    }
     let _ = EndPaint(hwnd, &ps);
 }
 unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
@@ -554,10 +720,9 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
     let dc = d.hDC;
     let r = d.rcItem;
     let toggled = match id {
-        ENABLE => Some(ui.enabled.get()),
+        CLOSE_TO_TRAY => Some(ui.close_to_tray.get()),
         AUTOSTART => Some(ui.autostart.get()),
         AUTOPLAY => Some(ui.autoplay.get()),
-        SYS => Some(ui.system.get()),
         _ => None,
     };
     let selected = match id {
@@ -608,7 +773,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             card()
         };
         let line = if selected || focus { green() } else { border() };
-        let surrounding = if matches!(id, LANG_PICK | APPLY | HIDE | EXIT) {
+        let surrounding = if matches!(id, LANG_PICK | ADVANCED | APPLY | HIDE | EXIT) {
             ui.theme.bg()
         } else {
             ui.theme.card()
@@ -706,18 +871,68 @@ unsafe fn message(hwnd: HWND, txt: &str, style: MESSAGEBOX_STYLE) {
     let b = wide(txt);
     let _ = MessageBoxW(Some(hwnd), PCWSTR(b.as_ptr()), w!("Hushify"), style);
 }
+unsafe fn invalid_input(hwnd: HWND, ui: &Ui, id: i32) {
+    if !ui.advanced.replace(true) {
+        layout_advanced(hwnd, ui, true);
+    }
+    if let Some(h) = item(hwnd, id) {
+        let _ = SetFocus(Some(h));
+    }
+    let l = ui.lang.get();
+    message(
+        hwnd,
+        l.text(
+            "Enter a sensitivity from 0 to 100% and delays from 0 to 600000 ms.",
+            "Укажите чувствительность от 0 до 100% и задержки от 0 до 600000 мс.",
+        ),
+        MB_OK | MB_ICONWARNING,
+    );
+}
+unsafe fn toggle_close_to_tray(hwnd: HWND, ui: &Ui) {
+    let next = !ui.close_to_tray.get();
+    let mut cfg = ui.state.lock().unwrap().config.clone();
+    cfg.close_to_tray = next;
+    if cfg.save(&ui.dir.join("settings.ini")).is_ok() {
+        ui.close_to_tray.set(next);
+        if let Ok(mut s) = ui.state.lock() {
+            s.config = cfg;
+            s.revision = s.revision.wrapping_add(1);
+        }
+        redraw(hwnd, CLOSE_TO_TRAY);
+    } else {
+        let lang = ui.lang.get();
+        message(hwnd,lang.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
+    }
+}
 unsafe fn apply(hwnd: HWND, ui: &Ui) {
     let lang = ui.lang.get();
     let mut cfg = ui.state.lock().unwrap().config.clone();
-    cfg.enabled = ui.enabled.get();
     cfg.autoplay = ui.autoplay.get();
-    cfg.ignore_system = ui.system.get();
+    cfg.close_to_tray = ui.close_to_tray.get();
+    let Some(sensitivity) = parse_sensitivity(&read(hwnd, SENSITIVITY)) else {
+        invalid_input(hwnd, ui, SENSITIVITY);
+        return;
+    };
+    let Some(min_sound_ms) = parse_delay(&read(hwnd, MIN_SOUND)) else {
+        invalid_input(hwnd, ui, MIN_SOUND);
+        return;
+    };
+    let Some(quiet_ms) = parse_delay(&read(hwnd, QUIET)) else {
+        invalid_input(hwnd, ui, QUIET);
+        return;
+    };
+    cfg.sensitivity = sensitivity;
+    cfg.min_sound_ms = min_sound_ms;
+    cfg.quiet_ms = quiet_ms;
     cfg.ignore = names(&read(hwnd, IGNORE));
     cfg.only = names(&read(hwnd, ONLY));
     if cfg.save(&ui.dir.join("settings.ini")).is_err() {
         message(hwnd,lang.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
         return;
     }
+    put(hwnd, SENSITIVITY, &sensitivity_text(cfg.sensitivity));
+    put(hwnd, MIN_SOUND, &cfg.min_sound_ms.to_string());
+    put(hwnd, QUIET, &cfg.quiet_ms.to_string());
     put(hwnd, IGNORE, &list(&cfg.ignore));
     put(hwnd, ONLY, &list(&cfg.only));
     if !set_startup(ui.autostart.get()) {
@@ -733,10 +948,7 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
     {
         let mut s = ui.state.lock().unwrap();
         if s.config != cfg {
-            if s.notice
-                .as_ref()
-                .is_some_and(|n| !cfg.enabled || !cfg.allows(&n.app))
-            {
+            if s.notice.as_ref().is_some_and(|n| !cfg.allows(&n.app)) {
                 s.notice = None;
             }
             s.config = cfg;
@@ -1228,9 +1440,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         change_lang(hwnd, ui, l, auto);
                     }
                 }
-                ENABLE => {
-                    ui.enabled.set(!ui.enabled.get());
-                    redraw(hwnd, id);
+                CLOSE_TO_TRAY => toggle_close_to_tray(hwnd, ui),
+                ADVANCED => {
+                    ui.advanced.set(!ui.advanced.get());
+                    layout_advanced(hwnd, ui, true);
+                }
+                SENSITIVITY | MIN_SOUND | QUIET => {
+                    if ((wp.0 >> 16) & 0xffff) as u32 == EN_CHANGE as u32 {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
                 }
                 AUTOSTART => {
                     ui.autostart.set(!ui.autostart.get());
@@ -1240,16 +1458,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     ui.autoplay.set(!ui.autoplay.get());
                     redraw(hwnd, id);
                 }
-                SYS => {
-                    ui.system.set(!ui.system.get());
-                    redraw(hwnd, id);
-                }
                 _ => {}
             }
             LRESULT(0)
         }
         WM_CLOSE => {
-            let _ = ShowWindow(hwnd, if ui.tray.get() { SW_HIDE } else { SW_MINIMIZE });
+            if ui.close_to_tray.get() {
+                let _ = ShowWindow(hwnd, if ui.tray.get() { SW_HIDE } else { SW_MINIMIZE });
+            } else {
+                let _ = SetEvent(ui.stop);
+                let _ = DestroyWindow(hwnd);
+            }
             LRESULT(0)
         }
         WM_QUERYENDSESSION => LRESULT(1),
@@ -1353,7 +1572,7 @@ pub fn run() {
             return;
         }
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut frame = rect(0, 0, 470, layout_y(558));
+        let mut frame = rect(0, 0, 470, layout_y(COMPACT_HEIGHT));
         let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE(0));
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -1405,10 +1624,10 @@ pub fn run() {
             question_open: Cell::new(false),
             lang: Cell::new(lang),
             automatic_lang: Cell::new(automatic_lang),
-            enabled: Cell::new(config.enabled),
+            close_to_tray: Cell::new(config.close_to_tray),
+            advanced: Cell::new(false),
             autostart: Cell::new(startup_enabled()),
             autoplay: Cell::new(config.autoplay),
-            system: Cell::new(config.ignore_system),
             theme: Theme::new(),
             tooltip: RefCell::new(None),
         });
@@ -1500,10 +1719,13 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
     );
     let l = ui.lang.get();
     let tips:&[(&[i32],&str,&str)]=&[
-        (&[ENABLE],"Pauses Spotify while another allowed app plays audio; resumes only its own pause.","Ставит Spotify на паузу при звуке другого разрешённого приложения и продолжает только собственную паузу."),
+        (&[CLOSE_TO_TRAY],"When enabled, X hides the window but keeps Hushify running. When disabled, X exits.","Если включено, крестик скрывает окно, но Hushify продолжает работать. Если выключено, крестик завершает программу."),
+        (&[ADVANCED],"Show or hide detection timing and application filters.","Показать или скрыть параметры обнаружения и фильтры приложений."),
+        (&[SENSITIVITY,SENSITIVITY_L],"Minimum audio peak in percent. Smaller values detect quieter sound. Default: 0.05%.","Минимальный пик звука в процентах. Чем меньше, тем тише звук, на который реагирует программа. По умолчанию: 0,05%."),
+        (&[MIN_SOUND,MIN_SOUND_L],"How long competing audio must be present before pausing Spotify. Default: 0 ms.","Сколько времени должен звучать другой источник перед паузой Spotify. По умолчанию: 0 мс."),
+        (&[QUIET,QUIET_L],"How long it must be quiet before resuming the owned Spotify pause. Default: 100 ms.","Сколько должна длиться тишина перед возобновлением Spotify. По умолчанию: 100 мс."),
         (&[AUTOSTART],"Starts Hushify hidden when Windows starts.","Запускает Hushify в трее при входе в Windows."),
         (&[AUTOPLAY,AUTOPLAY_HINT],"Waits for the already running Spotify app and resumes its playback on Hushify launch.","При запуске Hushify дожидается уже запущенного Spotify и продолжает воспроизведение."),
-        (&[SYS],"Ignores Windows system-sound sessions.","Игнорирует системные аудиосессии Windows."),
         (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Separate executable names with commas.","Эти приложения не прерывают Spotify. Разделяйте имена EXE запятыми."),
         (&[ONLY,ONLY_L],"Only listed executables can interrupt Spotify. Empty allows all except exclusions.","Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
         (&[ACCEPT_NOTICE],"Add this app to your editable exclusion list.","Добавить приложение в редактируемый список исключений."),

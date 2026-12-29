@@ -1,5 +1,5 @@
-use crate::config::{Config, DETECTION_PEAK, POLL_MS};
-use crate::policy::{should_pause, should_resume, spotify_identity};
+use crate::config::{Config, POLL_MS};
+use crate::policy::{should_pause, should_resume, spotify_identity, DetectionGate};
 use crate::repeat_guard::{Notice, RepeatGuard};
 use std::collections::HashMap;
 use std::fs;
@@ -177,7 +177,7 @@ unsafe fn scan(managers: &[IAudioSessionManager2], cfg: &Config) -> Option<Snaps
                 || session_id.to_ascii_lowercase().contains("spotify")
                 || instance.to_ascii_lowercase().contains("spotify");
             if spotify_related
-                || (system && cfg.ignore_system)
+                || system
                 || label.is_empty()
                 || matches!(label, "hushify.exe" | "audiodg.exe")
                 || !cfg.allows(label)
@@ -192,7 +192,7 @@ unsafe fn scan(managers: &[IAudioSessionManager2], cfg: &Config) -> Option<Snaps
                 .and_then(|v| v.GetPeakValue())
             {
                 if peak > 0.0
-                    && peak >= DETECTION_PEAK
+                    && peak >= cfg.detection_peak()
                     && result
                         .competitor
                         .as_ref()
@@ -464,7 +464,9 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
     let clock = Instant::now();
     let mut last_refresh = 0;
     let mut busy = false;
-    let mut healthy = false;
+    let mut gate = DetectionGate::default();
+    let mut audible: bool;
+    let mut healthy: bool;
     let mut spotify_count = 0;
     let mut last_trigger = String::from("none");
     let mut last_logged = String::new();
@@ -478,15 +480,17 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             .ok()
             .and_then(|s| (rev != s.revision).then(|| (s.config.clone(), s.revision)));
         if let Some((new_cfg, new_rev)) = changed {
-            let priority_changed = cfg.enabled != new_cfg.enabled
-                || cfg.ignore_system != new_cfg.ignore_system
-                || cfg.ignore != new_cfg.ignore
-                || cfg.only != new_cfg.only;
+            let priority_changed = cfg.ignore != new_cfg.ignore
+                || cfg.only != new_cfg.only
+                || cfg.sensitivity != new_cfg.sensitivity
+                || cfg.min_sound_ms != new_cfg.min_sound_ms
+                || cfg.quiet_ms != new_cfg.quiet_ms;
             if priority_changed {
                 pause.resume();
                 cfg = new_cfg;
                 rev = new_rev;
                 busy = false;
+                gate = DetectionGate::default();
                 original_source = None;
                 mixed = false;
                 repeat.reset();
@@ -497,103 +501,94 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 rev = new_rev;
             }
         }
-        if cfg.enabled && (last_refresh == 0 || now.saturating_sub(last_refresh) >= 3000) {
+        if last_refresh == 0 || now.saturating_sub(last_refresh) >= 3000 {
             sources = managers(&devices).unwrap_or_default();
             last_refresh = now.max(1);
         }
-        if cfg.enabled {
-            if let Some(snapshot) = scan(&sources, &cfg) {
-                healthy = true;
-                spotify_count = snapshot.spotify_count;
-                let before_busy = busy;
-                busy = snapshot.competitor.is_some();
-                if let Some((name, peak)) = &snapshot.competitor {
-                    last_trigger = format!("{name} ({:.2}%)", peak * 100.0);
-                    if !before_busy {
-                        original_source = Some(name.clone());
-                        mixed = false;
-                    } else if original_source.as_ref().is_some_and(|s| s != name) {
-                        mixed = true;
-                        repeat.reset();
-                    }
-                    if !before_busy || last_logged != *name {
-                        log(
-                            dir,
-                            &format!("Trigger: {last_trigger}; Spotify sessions: {spotify_count}"),
-                            false,
-                        );
-                        last_logged = name.clone();
-                    }
-                }
-                pause.update_manual(now);
-                if pause.user_override {
+        if let Some(snapshot) = scan(&sources, &cfg) {
+            healthy = true;
+            spotify_count = snapshot.spotify_count;
+            let before_busy = busy;
+            audible = snapshot.competitor.is_some();
+            busy = gate.update(now, audible, cfg.min_sound_ms, cfg.quiet_ms);
+            if let Some((name, peak)) = &snapshot.competitor {
+                last_trigger = format!("{name} ({:.2}%)", peak * 100.0);
+                if busy && !before_busy {
+                    original_source = Some(name.clone());
+                    mixed = false;
+                } else if busy && original_source.as_ref().is_some_and(|s| s != name) {
+                    mixed = true;
                     repeat.reset();
                 }
-                if before_busy && !busy {
-                    original_source = None;
-                    mixed = false;
-                    last_logged.clear();
-                    pause.resume();
-                    log(dir, "Quiet; resumed only owned Spotify pause.", false);
+                if busy && (!before_busy || last_logged != *name) {
+                    log(
+                        dir,
+                        &format!("Trigger: {last_trigger}; Spotify sessions: {spotify_count}"),
+                        false,
+                    );
+                    last_logged = name.clone();
                 }
-                if should_pause(
-                    busy,
-                    snapshot.audible_spotify,
-                    pause.tried,
-                    pause.user_override,
-                ) {
-                    if pause.pause(&mut media, now) {
-                        if !mixed {
-                            if let Some(app) = original_source.as_deref() {
-                                let now = clock.elapsed().as_millis() as u64;
-                                let can_offer = state.lock().is_ok_and(|s| s.notice.is_none());
-                                if let Some(n) = repeat.record_pause(app, now, can_offer) {
-                                    if let Ok(mut s) = state.lock() {
-                                        if s.notice.is_none() {
-                                            log(dir,&format!("Three quick pauses attributed to {}; asking about exclusion.",n.app),false);
-                                            s.notice = Some(n);
-                                        }
+            }
+            pause.update_manual(now);
+            if pause.user_override {
+                repeat.reset();
+            }
+            if before_busy && !busy {
+                original_source = None;
+                mixed = false;
+                last_logged.clear();
+                pause.resume();
+                log(dir, "Quiet; resumed only owned Spotify pause.", false);
+            }
+            if should_pause(
+                busy && audible,
+                snapshot.audible_spotify,
+                pause.tried,
+                pause.user_override,
+            ) {
+                if pause.pause(&mut media, now) {
+                    if !mixed {
+                        if let Some(app) = original_source.as_deref() {
+                            let now = clock.elapsed().as_millis() as u64;
+                            let can_offer = state.lock().is_ok_and(|s| s.notice.is_none());
+                            if let Some(n) = repeat.record_pause(app, now, can_offer) {
+                                if let Ok(mut s) = state.lock() {
+                                    if s.notice.is_none() {
+                                        log(dir,&format!("Three quick pauses attributed to {}; asking about exclusion.",n.app),false);
+                                        s.notice = Some(n);
                                     }
                                 }
                             }
                         }
-                        log(dir, "Paused Spotify through Windows media controls.", false);
-                    } else {
-                        repeat.reset();
-                        log(
-                            dir,
-                            "Spotify media control unavailable or not playing; no pause sent.",
-                            false,
-                        );
                     }
+                    log(dir, "Paused Spotify through Windows media controls.", false);
+                } else {
+                    repeat.reset();
+                    log(
+                        dir,
+                        "Spotify media control unavailable or not playing; no pause sent.",
+                        false,
+                    );
                 }
-            } else {
-                healthy = false;
-                busy = false;
-                original_source = None;
-                mixed = false;
-                repeat.reset();
-                pause.resume();
             }
         } else {
-            if busy || pause.session.is_some() {
-                pause.resume();
-            }
+            healthy = false;
+            audible = false;
             busy = false;
+            gate = DetectionGate::default();
             original_source = None;
             mixed = false;
             repeat.reset();
+            pause.resume();
         }
         autoplay.step(
             &mut media,
             now,
-            !cfg.enabled || (healthy && !busy),
+            healthy && !busy && !audible,
             cfg.autoplay,
             dir,
         );
-        let label = if !cfg.enabled {
-            "Disabled"
-        } else if !healthy {
+        let label = if !healthy {
             "Waiting for audio device"
         } else if spotify_count == 0 && !busy {
             "Waiting for Spotify"
@@ -603,17 +598,13 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             "Manual override"
         } else if busy && pause.tried {
             "Pause unavailable"
-        } else if busy {
+        } else if busy || audible {
             "Other audio detected"
         } else {
             "Listening"
         };
         set_status(state, format!("{label} | Last: {last_trigger}"));
-        std::thread::sleep(Duration::from_millis(if cfg.enabled {
-            POLL_MS as u64
-        } else {
-            250
-        }));
+        std::thread::sleep(Duration::from_millis(POLL_MS as u64));
     }
     pause.resume();
     log(dir, "Stopped; owned Spotify pause released.", false);

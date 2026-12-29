@@ -14,15 +14,15 @@ The EXE is self-contained; the icon and translations are embedded. Settings file
 
 ## Usage
 
-- **Automatic pause:** enable it and click Apply. Hushify pauses local Spotify when an allowed app becomes audible and resumes only a pause it initiated. Spotify handles its own audio transitions.
+- **Automatic pause:** Hushify automatically pauses local Spotify while it runs, ignores Windows system sounds, and resumes only a pause it initiated. Spotify handles its own audio transitions.
 - **Startup:** optionally start Hushify hidden in the Windows tray. Enable automatic Spotify playback separately; Hushify waits for the already-running Spotify app and does not launch it. Configure Spotify's own autostart in Spotify.
 - **Filters:** enter executable names separated by commas. The ignore list takes precedence; an empty allowlist permits all other apps. Gray examples are not rules.
 - **Frequent interruptions:** three pauses of the same app within one second open a topmost confirmation dialog; choose whether to add the app to exclusions. No automatic exclusions.
 - **Language:** detected from the Windows interface language at first launch, with English fallback. The language menu in both windows supports 14 languages; manual choices are saved.
-- **Quit:** use Exit in the window or tray. Closing the window keeps the monitor running.
+- **Quit:** Use Exit in the window or tray. With Close to tray enabled, X hides the window; otherwise X exits Hushify.
 - **Theme:** the interface and language menu automatically follow the Windows app light/dark setting.
 
-Detection is fixed at 0.01% audio peak with 50 ms sampling and no extra attack or release wait. Actual response time depends on Windows/Spotify. Hushify requests EcoQoS and low CPU priority; use `hushify.exe --normal-priority` to troubleshoot latency under CPU contention.
+Open Advanced settings to adjust sensitivity, minimum sound duration, quiet wait, and application filters. Defaults: 0.05% peak, 0 ms minimum sound, 100 ms quiet; samples every 50 ms. Actual response time depends on Windows/Spotify. Hushify requests EcoQoS and low CPU priority; use `hushify.exe --normal-priority` to troubleshoot latency under CPU contention.
 
 Spotify desktop and Windows audio/media sessions must be available locally. Web Spotify and remote Spotify Connect are not supported. No audio is recorded, uploaded, or modified.
 
