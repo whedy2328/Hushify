@@ -1,7 +1,7 @@
 name: Build and test Windows
 on:
   push:
-    paths: ['src/**', 'Cargo.*', 'settings.ini', 'stop.cmd', 'build.rs', 'assets/**', 'hushify.ico', '.github/workflows/build.yml']
+    paths: ['src/**', 'Cargo.*', 'settings.ini', 'build.rs', 'assets/**', 'locales/**', 'hushify.ico', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,12 +16,14 @@ jobs:
       - run: cargo build --locked --release
       - run: |
           New-Item -ItemType Directory -Force out
-          Copy-Item target/release/hushify.exe, stop.cmd, hushify.ico, README.md out/
+          Copy-Item target/release/hushify.exe, hushify.ico, README.md, RELEASE_NOTES.md out/
+          Copy-Item docs, locales -Recurse out/
           Copy-Item settings.ini out/settings.example.ini
       - uses: actions/upload-artifact@v4
         with:
           name: Hushify-Windows-x64
           path: out/
+
 
 
 

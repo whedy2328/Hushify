@@ -1,5 +1,5 @@
 use crate::config::{list, names, Config};
-use crate::i18n::{local_status, Lang};
+use crate::i18n::{local_status, Lang, LANGS};
 use crate::repeat_guard::Notice;
 use crate::windows_audio::{self, executable_dir, Shared, State};
 use std::cell::{Cell, RefCell};
@@ -11,6 +11,7 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS,
     HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM,
 };
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
@@ -22,6 +23,7 @@ use windows::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
 };
 use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -42,8 +44,14 @@ const DISMISS_NOTICE: i32 = 150;
 const EXIT: i32 = 114;
 const OPEN: i32 = 115;
 const HIDE: i32 = 116;
-const EN: i32 = 117;
-const RU: i32 = 118;
+const LANG_PICK: i32 = 117;
+const LANG_AUTO: usize = 3000;
+const LANG_BASE: usize = 3001;
+const PROMPT_CLASS: PCWSTR = w!("HushifyPromptWindow");
+const PROMPT_TITLE: i32 = 301;
+const PROMPT_APP: i32 = 302;
+const PROMPT_COUNT: i32 = 303;
+const PROMPT_QUESTION: i32 = 304;
 const AUTOPLAY: i32 = 121;
 const STATUS_DETAIL: i32 = 122;
 const HEADER: i32 = 130;
@@ -200,6 +208,7 @@ struct Ui {
     notified: Cell<Option<u64>>,
     question_open: Cell<bool>,
     lang: Cell<Lang>,
+    automatic_lang: Cell<bool>,
     enabled: Cell<bool>,
     autostart: Cell<bool>,
     autoplay: Cell<bool>,
@@ -340,8 +349,6 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         (EXIT, "Exit", "Выход"),
         (ACCEPT_NOTICE, "Exclude", "Исключить"),
         (DISMISS_NOTICE, "Not now", "Не сейчас"),
-        (EN, "EN", "EN"),
-        (RU, "RU", "RU"),
     ] {
         put(hwnd, id, l.text(en, ru));
     }
@@ -367,6 +374,11 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             );
         }
     }
+    put(
+        hwnd,
+        LANG_PICK,
+        &format!("{} ▾", l.code().to_ascii_uppercase()),
+    );
     update_status(hwnd, ui, true);
     let _ = InvalidateRect(Some(hwnd), None, true);
 }
@@ -374,8 +386,7 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     let t = &ui.theme;
     label(hwnd, HEADER, 22, 10, 290, 38, t.title);
     label(hwnd, TAG, 24, 46, 305, 19, t.small);
-    button(hwnd, EN, 348, 24, 48, 30, t.font);
-    button(hwnd, RU, 404, 24, 48, 30, t.font);
+    button(hwnd, LANG_PICK, 348, 24, 104, 30, t.font);
     label(hwnd, STATUS, 38, 77, 414, 24, t.section);
     label(hwnd, STATUS_DETAIL, 38, 102, 414, 19, t.small);
     button(hwnd, ACCEPT_NOTICE, 271, 79, 86, 36, t.font);
@@ -448,7 +459,6 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
     let id = d.CtlID as i32;
     let dc = d.hDC;
     let r = d.rcItem;
-    let l = ui.lang.get();
     let toggled = match id {
         ENABLE => Some(ui.enabled.get()),
         AUTOSTART => Some(ui.autostart.get()),
@@ -457,8 +467,6 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
         _ => None,
     };
     let selected = match id {
-        EN => l == Lang::En,
-        RU => l == Lang::Ru,
         APPLY | ACCEPT_NOTICE => true,
         _ => false,
     };
@@ -506,7 +514,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             CARD
         };
         let line = if selected || focus { GREEN } else { BORDER };
-        let surrounding = if matches!(id, EN | RU | APPLY | HIDE | EXIT) {
+        let surrounding = if matches!(id, LANG_PICK | APPLY | HIDE | EXIT) {
             ui.theme.bg
         } else {
             ui.theme.card
@@ -547,9 +555,11 @@ unsafe fn add_tray(hwnd: HWND, ui: &Ui) -> bool {
         hIcon: ui.icon,
         ..Default::default()
     };
-    let tip = wide(ui.lang.get().text(
-        "Hushify - Spotify audio priority",
-        "Hushify - Приоритет звука Spotify",
+    let tip = wide(&format!(
+        "Hushify - {}",
+        ui.lang
+            .get()
+            .text("Automatic Spotify pause", "Автопауза Spotify")
     ));
     n.szTip[..tip.len()].copy_from_slice(&tip);
     ui.tray.set(Shell_NotifyIconW(NIM_ADD, &n).as_bool());
@@ -646,10 +656,66 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
     );
     ui.last_status.replace(String::new());
 }
-unsafe fn change_lang(hwnd: HWND, ui: &Ui, lang: Lang) {
-    if ui.lang.get() != lang {
+fn system_lang() -> Lang {
+    unsafe { Lang::from_windows(GetUserDefaultUILanguage()) }
+}
+unsafe fn choose_language(hwnd: HWND, ui: &Ui) -> Option<(Lang, bool)> {
+    let menu = CreatePopupMenu().ok()?;
+    let auto = wide(ui.lang.get().text("System language", "Язык системы"));
+    let _ = AppendMenuW(
+        menu,
+        if ui.automatic_lang.get() {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        },
+        LANG_AUTO,
+        PCWSTR(auto.as_ptr()),
+    );
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    for (i, l) in LANGS.iter().enumerate() {
+        let name = wide(l.native_name());
+        let flags = if !ui.automatic_lang.get() && ui.lang.get() == *l {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        let _ = AppendMenuW(menu, flags, LANG_BASE + i, PCWSTR(name.as_ptr()));
+    }
+    let mut r = RECT::default();
+    if let Some(h) = item(hwnd, LANG_PICK) {
+        let _ = GetWindowRect(h, &mut r);
+    }
+    let _ = SetForegroundWindow(hwnd);
+    let id = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        r.left,
+        r.bottom,
+        None,
+        hwnd,
+        None,
+    )
+    .0 as usize;
+    let _ = DestroyMenu(menu);
+    if id == LANG_AUTO {
+        Some((system_lang(), true))
+    } else if id >= LANG_BASE && id < LANG_BASE + LANGS.len() {
+        Some((LANGS[id - LANG_BASE], false))
+    } else {
+        None
+    }
+}
+unsafe fn change_lang(hwnd: HWND, ui: &Ui, lang: Lang, automatic: bool) {
+    if ui.lang.get() != lang || ui.automatic_lang.get() != automatic {
         ui.lang.set(lang);
-        if std::fs::write(ui.dir.join("ui-language.txt"), lang.code()).is_err() {
+        ui.automatic_lang.set(automatic);
+        if std::fs::write(
+            ui.dir.join("ui-language.txt"),
+            if automatic { "system" } else { lang.code() },
+        )
+        .is_err()
+        {
             message(
                 hwnd,
                 lang.text(
@@ -751,8 +817,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 HIDE => {
                     let _ = ShowWindow(hwnd, if ui.tray.get() { SW_HIDE } else { SW_MINIMIZE });
                 }
-                EN => change_lang(hwnd, ui, Lang::En),
-                RU => change_lang(hwnd, ui, Lang::Ru),
+                LANG_PICK => {
+                    if let Some((l, auto)) = choose_language(hwnd, ui) {
+                        change_lang(hwnd, ui, l, auto);
+                    }
+                }
                 ENABLE => {
                     ui.enabled.set(!ui.enabled.get());
                     redraw(hwnd, id);
@@ -843,9 +912,15 @@ pub fn run() {
         }
         let dir = executable_dir();
         let config = Config::read(&dir.join("settings.ini"));
-        let lang = std::fs::read_to_string(dir.join("ui-language.txt"))
-            .map(|s| Lang::from_code(&s))
-            .unwrap_or_default();
+        let saved = std::fs::read_to_string(dir.join("ui-language.txt")).ok();
+        let automatic_lang = saved
+            .as_ref()
+            .is_none_or(|s| s.trim().eq_ignore_ascii_case("system"));
+        let lang = if automatic_lang {
+            system_lang()
+        } else {
+            Lang::from_code(saved.as_deref().unwrap_or("en"))
+        };
         let state = Arc::new(Mutex::new(Shared {
             config: config.clone(),
             revision: 0,
@@ -877,7 +952,7 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 0.4.0"),
+            w!("Hushify 1.0.0"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -922,6 +997,7 @@ pub fn run() {
             notified: Cell::new(None),
             question_open: Cell::new(false),
             lang: Cell::new(lang),
+            automatic_lang: Cell::new(automatic_lang),
             enabled: Cell::new(config.enabled),
             autostart: Cell::new(startup_enabled()),
             autoplay: Cell::new(config.autoplay),
@@ -1007,17 +1083,17 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
     );
     let l = ui.lang.get();
     let tips:&[(&[i32],&str,&str)]=&[
-        (&[ENABLE],"Pause the local Spotify desktop app while another allowed app plays audio. Resume only playback paused by Hushify. Fixed 0.01% peak, 50 ms audio sampling, no additional waiting.","Ставит Spotify на паузу при звуке другого разрешённого приложения и продолжает только собственную паузу. Порог 0,01%, опрос 50 мс, без дополнительного ожидания."),
-        (&[AUTOSTART],"Starts Hushify hidden in the tray when you sign in to Windows. Apply saves this choice.","Запускает Hushify в трее при входе в Windows. Нажмите «Применить», чтобы сохранить выбор."),
-        (&[AUTOPLAY],"On the next launch, tries to open Spotify and play its last track. Waits for quiet if automatic pause is enabled.","При следующем запуске попробует открыть Spotify и продолжить последний трек. При включённой автопаузе дождётся тишины."),
-        (&[SYS],"Ignores Windows system-sound sessions such as system notifications.","Игнорирует системные аудиосессии Windows, например системные уведомления."),
-        (&[IGNORE,IGNORE_L],"Apps that never interrupt Spotify. Enter executable names from Last trigger, separated by commas. Ignore takes precedence over Only these apps.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую. Исключения имеют приоритет."),
-        (&[ONLY,ONLY_L],"If filled, only listed executable names may interrupt Spotify. Leave blank to allow all apps except the ignore list.","Если заполнено, Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
-        (&[ACCEPT_NOTICE],"Add the frequently interrupting application to your editable exclusion list.","Добавить приложение с частыми прерываниями в редактируемый список исключений."),
-        (&[DISMISS_NOTICE],"Leave the application allowed. Hushify will not ask again for this app for at least five minutes.","Оставить приложение разрешённым. Hushify не будет повторять вопрос об этом приложении как минимум пять минут."),
-        (&[APPLY],"Saves your settings. Autoplay runs on the next launch.","Сохраняет настройки. Автовоспроизведение сработает при следующем запуске."),
-        (&[HIDE],"Hides this window; Hushify keeps monitoring in the tray.","Скрывает окно; Hushify продолжает работу в системном трее."),
-        (&[EXIT],"Stops Hushify and resumes Spotify only if Hushify paused it.","Завершает Hushify и продолжает Spotify только если Hushify ставил его на паузу."),
+        (&[ENABLE],"Pauses Spotify while another allowed app plays audio; resumes only its own pause.","Ставит Spotify на паузу при звуке другого разрешённого приложения и продолжает только собственную паузу."),
+        (&[AUTOSTART],"Starts Hushify hidden when Windows starts.","Запускает Hushify в трее при входе в Windows."),
+        (&[AUTOPLAY],"Waits for the already running Spotify app and resumes its playback on Hushify launch.","При запуске Hushify дожидается уже запущенного Spotify и продолжает воспроизведение."),
+        (&[SYS],"Ignores Windows system-sound sessions.","Игнорирует системные аудиосессии Windows."),
+        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Separate executable names with commas.","Эти приложения не прерывают Spotify. Разделяйте имена EXE запятыми."),
+        (&[ONLY,ONLY_L],"Only listed executables can interrupt Spotify. Empty allows all except exclusions.","Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
+        (&[ACCEPT_NOTICE],"Add this app to your editable exclusion list.","Добавить приложение в редактируемый список исключений."),
+        (&[DISMISS_NOTICE],"Leave the app allowed; no repeat question for five minutes.","Оставить приложение разрешённым; не повторять вопрос пять минут."),
+        (&[APPLY],"Saves settings. Autoplay runs on next launch.","Сохраняет настройки. Автовоспроизведение при следующем запуске."),
+        (&[HIDE],"Hides the window; monitoring continues.","Скрывает окно; мониторинг продолжается."),
+        (&[EXIT],"Stops Hushify and releases its own Spotify pause.","Завершает Hushify и снимает только собственную паузу Spotify."),
     ];
     let mut storage = Vec::new();
     for (ids, en, ru) in tips {
@@ -1202,33 +1278,28 @@ unsafe fn present_question(hwnd: HWND, ui: &Ui, n: &Notice) {
         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
     );
     let _ = SetForegroundWindow(hwnd);
-    let title = wide(lang.text(
-        "Hushify — frequent interruptions",
-        "Hushify — частые прерывания",
-    ));
-    let body = wide(&format!(
-        "{}
-
-{} {}.
-
-{}",
-        n.app,
-        n.cycles,
-        lang.text(
-            "short interruptions within 20 seconds",
-            "коротких прерываний за 20 секунд"
-        ),
-        lang.text(
-            "Add this application to the exclusion list? You can remove it later in settings.",
-            "Добавить это приложение в исключения? Позже его можно удалить в настройках."
-        )
-    ));
-    let answer = MessageBoxW(
-        Some(hwnd),
-        PCWSTR(body.as_ptr()),
-        PCWSTR(title.as_ptr()),
-        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
-    );
+    let answer = custom_prompt(hwnd, ui, n).unwrap_or_else(|| {
+        let title = wide(lang.text("Frequent pauses", "Частые паузы"));
+        let body = wide(&format!(
+            "{}\n\n{}\n\n{}",
+            n.app,
+            lang.text(
+                "Three pauses within one second.",
+                "Три паузы за одну секунду."
+            ),
+            lang.text(
+                "Add this application to the exclusion list?",
+                "Добавить приложение в исключения?"
+            )
+        ));
+        let result = MessageBoxW(
+            Some(hwnd),
+            PCWSTR(body.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
+        );
+        result == IDYES
+    });
     ui.question_open.set(false);
     if !IsWindow(Some(hwnd)).as_bool() || WaitForSingleObject(ui.stop, 0) == WAIT_OBJECT_0 {
         return;
@@ -1249,11 +1320,7 @@ unsafe fn present_question(hwnd: HWND, ui: &Ui, n: &Notice) {
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
     );
-    if answer == IDYES {
-        handle_notice(hwnd, ui, true);
-    } else if answer == IDNO {
-        handle_notice(hwnd, ui, false);
-    }
+    handle_notice(hwnd, ui, answer);
 }
 
 unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
@@ -1299,7 +1366,11 @@ unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
             put(
                 hwnd,
                 STATUS,
-                &format!("{}: {}", lang.text("Frequent", "Частый триггер"), n.app),
+                &format!(
+                    "{}: {}",
+                    lang.text("Frequent pauses", "Частые паузы"),
+                    n.app
+                ),
             );
             put(
                 hwnd,
@@ -1307,7 +1378,7 @@ unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
                 &format!(
                     "{} {}. {}",
                     n.cycles,
-                    lang.text("short cycles", "коротких циклов"),
+                    lang.text("pauses in 1 s", "паузы за 1 с"),
                     lang.text("Exclude?", "Исключить?")
                 ),
             );
@@ -1363,4 +1434,237 @@ unsafe fn handle_notice(hwnd: HWND, ui: &Ui, accept: bool) {
         }
     }
     update_status(hwnd, ui, true);
+}
+
+struct Prompt {
+    owner: HWND,
+    ui: *const Ui,
+    notice: Notice,
+    answer: Cell<Option<bool>>,
+    alive: Cell<bool>,
+}
+unsafe fn translate_prompt(hwnd: HWND, p: &Prompt) {
+    let ui = &*p.ui;
+    let l = ui.lang.get();
+    put(hwnd, HEADER, "Hushify");
+    put(
+        hwnd,
+        LANG_PICK,
+        &format!("{} ▾", l.code().to_ascii_uppercase()),
+    );
+    put(
+        hwnd,
+        PROMPT_TITLE,
+        l.text("Frequent pauses", "Частые прерывания"),
+    );
+    put(hwnd, PROMPT_APP, &p.notice.app);
+    put(
+        hwnd,
+        PROMPT_COUNT,
+        l.text(
+            "Three pauses within one second.",
+            "Три паузы за одну секунду.",
+        ),
+    );
+    put(
+        hwnd,
+        PROMPT_QUESTION,
+        &format!(
+            "{}\n{}",
+            l.text(
+                "Add this application to the exclusion list?",
+                "Добавить приложение в исключения?"
+            ),
+            l.text(
+                "You can remove it later in settings.",
+                "Позже его можно удалить в настройках."
+            )
+        ),
+    );
+    put(hwnd, ACCEPT_NOTICE, l.text("Exclude", "Исключить"));
+    put(hwnd, DISMISS_NOTICE, l.text("Not now", "Не сейчас"));
+    let _ = InvalidateRect(Some(hwnd), None, true);
+}
+unsafe extern "system" fn prompt_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Prompt;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let p = &*ptr;
+    let ui = &*p.ui;
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            let mut client = RECT::default();
+            let _ = GetClientRect(hwnd, &mut client);
+            FillRect(dc, &client, ui.theme.bg);
+            round(dc, layout_rect(16, 60, 414, 264), CARD, BORDER, 12);
+            smooth_pill(dc, layout_rect(23, 72, 30, 96), AMBER, CARD);
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_CTLCOLORSTATIC => {
+            let dc = HDC(wp.0 as *mut _);
+            let h = HWND(lp.0 as *mut _);
+            let id = GetDlgCtrlID(h);
+            let root = id == HEADER;
+            SetTextColor(
+                dc,
+                if id == PROMPT_TITLE {
+                    AMBER
+                } else if id == PROMPT_COUNT {
+                    SUB
+                } else {
+                    FG
+                },
+            );
+            SetBkColor(dc, if root { BG } else { CARD });
+            SetBkMode(dc, TRANSPARENT);
+            LRESULT(if root { ui.theme.bg.0 } else { ui.theme.card.0 } as isize)
+        }
+        WM_DRAWITEM => {
+            if lp.0 != 0 {
+                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
+            }
+            LRESULT(1)
+        }
+        WM_COMMAND => {
+            match (wp.0 & 0xffff) as i32 {
+                LANG_PICK => {
+                    if let Some((l, auto)) = choose_language(hwnd, ui) {
+                        change_lang(p.owner, ui, l, auto);
+                        translate_prompt(hwnd, p);
+                    }
+                }
+                ACCEPT_NOTICE => {
+                    p.answer.set(Some(true));
+                    let _ = DestroyWindow(hwnd);
+                }
+                DISMISS_NOTICE | 2 => {
+                    p.answer.set(Some(false));
+                    let _ = DestroyWindow(hwnd);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            p.answer.set(Some(false));
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            p.alive.set(false);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+unsafe fn custom_prompt(owner: HWND, ui: &Ui, notice: &Notice) -> Option<bool> {
+    let module = GetModuleHandleW(PCWSTR::null()).ok()?;
+    let hinst = HINSTANCE(module.0);
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(prompt_proc),
+        hInstance: hinst,
+        lpszClassName: PROMPT_CLASS,
+        hIcon: ui.icon,
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+        ..Default::default()
+    };
+    let _ = RegisterClassW(&wc);
+    let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+    let ex = WS_EX_TOPMOST | WS_EX_DLGMODALFRAME;
+    let mut frame = rect(0, 0, 430, layout_y(273));
+    let _ = AdjustWindowRectEx(&mut frame, style, false, ex);
+    let width = frame.right - frame.left;
+    let height = frame.bottom - frame.top;
+    let mut r = RECT::default();
+    let _ = GetWindowRect(owner, &mut r);
+    let x = (r.left + r.right - width) / 2;
+    let y = (r.top + r.bottom - height) / 2;
+    let hwnd = CreateWindowExW(
+        ex,
+        PROMPT_CLASS,
+        w!("Hushify"),
+        style,
+        x,
+        y,
+        width,
+        height,
+        Some(owner),
+        None,
+        Some(hinst),
+        None,
+    )
+    .ok()?;
+    let dark = 1i32;
+    let corner = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        (&dark as *const i32).cast(),
+        std::mem::size_of_val(&dark) as u32,
+    );
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        &corner as *const _ as *const std::ffi::c_void,
+        std::mem::size_of_val(&corner) as u32,
+    );
+    let mut prompt = Box::new(Prompt {
+        owner,
+        ui: ui as *const Ui,
+        notice: notice.clone(),
+        answer: Cell::new(None),
+        alive: Cell::new(true),
+    });
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&mut *prompt as *mut Prompt) as isize);
+    let t = &ui.theme;
+    label(hwnd, HEADER, 22, 10, 270, 38, t.title);
+    button(hwnd, LANG_PICK, 312, 17, 94, 30, t.font);
+    label(hwnd, PROMPT_TITLE, 38, 70, 363, 24, t.section);
+    label(hwnd, PROMPT_APP, 27, 100, 375, 23, t.section);
+    label(hwnd, PROMPT_COUNT, 27, 126, 375, 21, t.small);
+    label(hwnd, PROMPT_QUESTION, 27, 151, 375, 60, t.font);
+    button(hwnd, ACCEPT_NOTICE, 27, 222, 182, 34, t.font);
+    button(hwnd, DISMISS_NOTICE, 220, 222, 182, 34, t.font);
+    translate_prompt(hwnd, &prompt);
+    let _ = EnableWindow(owner, false);
+    let _ = ShowWindow(hwnd, SW_SHOW);
+    let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOPMOST),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+    );
+    let _ = SetForegroundWindow(hwnd);
+    if let Some(h) = item(hwnd, DISMISS_NOTICE) {
+        let _ = SetFocus(Some(h));
+    }
+    let mut msg = MSG::default();
+    while prompt.alive.get() && IsWindow(Some(hwnd)).as_bool() {
+        let result = GetMessageW(&mut msg, None, 0, 0).0;
+        if result <= 0 {
+            if result == 0 {
+                PostQuitMessage(msg.wParam.0 as i32);
+            }
+            break;
+        }
+        if !IsDialogMessageW(hwnd, &msg).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if IsWindow(Some(hwnd)).as_bool() {
+        let _ = DestroyWindow(hwnd);
+    }
+    if IsWindow(Some(owner)).as_bool() {
+        let _ = EnableWindow(owner, true);
+    }
+    Some(prompt.answer.get().unwrap_or(false))
 }

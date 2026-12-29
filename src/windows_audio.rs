@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::core::w;
 use windows::core::{Interface, Result, RuntimeType, PWSTR};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as MediaSession,
@@ -26,8 +25,6 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
 pub struct Shared {
@@ -322,14 +319,12 @@ impl PauseState {
 struct AutoPlay {
     pending: bool,
     next_attempt: u64,
-    launched: bool,
 }
 impl AutoPlay {
     fn new(enabled: bool) -> Self {
         Self {
             pending: enabled,
             next_attempt: 500,
-            launched: false,
         }
     }
     fn step(
@@ -385,31 +380,6 @@ impl AutoPlay {
                 }
                 _ => {}
             }
-        } else if !self.launched && now >= 2000 {
-            self.launched = true;
-            let native = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .map(|p| p.join("Spotify").join("Spotify.exe"));
-            let launched = native
-                .filter(|p| p.is_file())
-                .is_some_and(|p| std::process::Command::new(p).spawn().is_ok());
-            if !launched {
-                unsafe {
-                    let _ = ShellExecuteW(
-                        None,
-                        w!("open"),
-                        w!("spotify:"),
-                        w!(""),
-                        w!(""),
-                        SW_SHOWNORMAL,
-                    );
-                }
-            }
-            log(
-                dir,
-                "Autoplay: requested Spotify launch; waiting for media session.",
-                false,
-            );
         }
     }
 }
@@ -470,7 +440,7 @@ fn enable_efficiency(dir: &Path) {
 pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf) {
     log(
         &dir,
-        "Hushify v0.4.0 starting. Local audio meters and targeted media controls only.",
+        "Hushify v1.0.0 starting. Local audio meters and targeted media controls only.",
         true,
     );
     enable_efficiency(&dir);
@@ -499,7 +469,6 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
     let mut last_trigger = String::from("none");
     let mut last_logged = String::new();
     let mut repeat = RepeatGuard::default();
-    let mut episode: Option<(String, u64)> = None;
     let mut original_source: Option<String> = None;
     let mut mixed = false;
     while !stop.load(Ordering::Acquire) {
@@ -518,7 +487,6 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 cfg = new_cfg;
                 rev = new_rev;
                 busy = false;
-                episode = None;
                 original_source = None;
                 mixed = false;
                 repeat.reset();
@@ -544,10 +512,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                     if !before_busy {
                         original_source = Some(name.clone());
                         mixed = false;
-                        episode = None;
                     } else if original_source.as_ref().is_some_and(|s| s != name) {
                         mixed = true;
-                        episode = None;
                         repeat.reset();
                     }
                     if !before_busy || last_logged != *name {
@@ -561,26 +527,9 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 }
                 pause.update_manual(now);
                 if pause.user_override {
-                    episode = None;
                     repeat.reset();
                 }
                 if before_busy && !busy {
-                    if pause.session.is_some() {
-                        if let Some((app, start)) = episode.take() {
-                            let can_offer = state.lock().is_ok_and(|s| s.notice.is_none());
-                            if let Some(n) = repeat.complete(&app, start, now, can_offer) {
-                                if let Ok(mut s) = state.lock() {
-                                    if s.notice.is_none() {
-                                        log(dir,&format!("Frequent short pauses from {}; asking about exclusion.",n.app),false);
-                                        s.notice = Some(n);
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        repeat.reset();
-                    }
-                    episode = None;
                     original_source = None;
                     mixed = false;
                     last_logged.clear();
@@ -595,11 +544,21 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 ) {
                     if pause.pause(&mut media, now) {
                         if !mixed {
-                            episode = original_source.clone().map(|app| (app, now));
+                            if let Some(app) = original_source.as_deref() {
+                                let now = clock.elapsed().as_millis() as u64;
+                                let can_offer = state.lock().is_ok_and(|s| s.notice.is_none());
+                                if let Some(n) = repeat.record_pause(app, now, can_offer) {
+                                    if let Ok(mut s) = state.lock() {
+                                        if s.notice.is_none() {
+                                            log(dir,&format!("Three quick pauses attributed to {}; asking about exclusion.",n.app),false);
+                                            s.notice = Some(n);
+                                        }
+                                    }
+                                }
+                            }
                         }
                         log(dir, "Paused Spotify through Windows media controls.", false);
                     } else {
-                        episode = None;
                         repeat.reset();
                         log(
                             dir,
@@ -611,7 +570,6 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             } else {
                 healthy = false;
                 busy = false;
-                episode = None;
                 original_source = None;
                 mixed = false;
                 repeat.reset();
@@ -622,7 +580,6 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 pause.resume();
             }
             busy = false;
-            episode = None;
             original_source = None;
             mixed = false;
             repeat.reset();

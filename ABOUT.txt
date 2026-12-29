@@ -1,0 +1,1 @@
+Lightweight native Windows utility written in Rust that automatically pauses Spotify when another app plays audio and resumes it when quiet. Features a minimal UI, app filters, tray controls, multilingual support and EcoQoS. No accounts, telemetry or extra runtimes.
