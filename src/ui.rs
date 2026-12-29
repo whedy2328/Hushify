@@ -1,4 +1,4 @@
-use crate::config::{list, names, Config, Mode};
+use crate::config::{list, names, protected_executable, Config, Mode, RECOMMENDED_POLL_MS};
 use crate::i18n::{local_status, Lang};
 use crate::validation::{choose, Issue, FIELDS};
 use crate::windows_audio::{self, executable_dir, Shared, State};
@@ -45,6 +45,7 @@ const ONLY: i32 = 110;
 const SYS: i32 = 111;
 const STATUS: i32 = 112;
 const APPLY: i32 = 113;
+const DEFAULTS: i32 = 148;
 const EXIT: i32 = 114;
 const OPEN: i32 = 115;
 const HIDE: i32 = 116;
@@ -232,6 +233,7 @@ struct Ui {
     system: Cell<bool>,
     mode: Cell<Mode>,
     theme: Theme,
+    recommended_poll: Cell<bool>,
     ready: Cell<bool>,
     issues: Cell<[Issue; 6]>,
     selected_issue: Cell<Option<usize>>,
@@ -390,6 +392,7 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             "Только эти приложения (пусто = любые)",
         ),
         (APPLY, "Apply", "Применить"),
+        (DEFAULTS, "Defaults", "По умолчанию"),
         (HIDE, "Hide to tray", "Свернуть"),
         (EXIT, "Exit", "Выход"),
         (EN, "EN", "EN"),
@@ -493,9 +496,10 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     edit(hwnd, IGNORE, &list(&c.ignore), 36, 700, 567, 25, t.font);
     label(hwnd, ONLY_L, 27, 733, 583, 22, t.small);
     edit(hwnd, ONLY, &list(&c.only), 36, 761, 567, 25, t.font);
-    button(hwnd, APPLY, 22, 808, 190, 40, t.font);
-    button(hwnd, HIDE, 224, 808, 190, 40, t.font);
-    button(hwnd, EXIT, 426, 808, 190, 40, t.font);
+    button(hwnd, APPLY, 22, 808, 142, 40, t.font);
+    button(hwnd, DEFAULTS, 172, 808, 142, 40, t.font);
+    button(hwnd, HIDE, 322, 808, 142, 40, t.font);
+    button(hwnd, EXIT, 472, 808, 144, 40, t.font);
     translate(hwnd, ui);
     ui.ready.set(true);
     refresh_validation(hwnd, ui, None);
@@ -642,7 +646,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             CARD
         };
         let line = if selected || focus { GREEN } else { BORDER };
-        let surrounding = if matches!(id, EN | RU | APPLY | HIDE | EXIT) {
+        let surrounding = if matches!(id, EN | RU | APPLY | DEFAULTS | HIDE | EXIT) {
             ui.theme.bg
         } else {
             ui.theme.card
@@ -718,6 +722,33 @@ unsafe fn message(hwnd: HWND, txt: &str, style: MESSAGEBOX_STYLE) {
     let b = wide(txt);
     let _ = MessageBoxW(Some(hwnd), PCWSTR(b.as_ptr()), w!("Hushify"), style);
 }
+unsafe fn reset_defaults(hwnd: HWND, ui: &Ui) {
+    let c = Config::default();
+    let values = [
+        (c.threshold * 100.0).to_string(),
+        c.attack_ms.to_string(),
+        c.release_ms.to_string(),
+        c.fade_out_ms.to_string(),
+        c.fade_in_ms.to_string(),
+        c.duck_percent.to_string(),
+    ];
+    ui.ready.set(false);
+    for (id, value) in NUM_IDS.iter().zip(values) {
+        put(hwnd, *id, &value);
+    }
+    ui.recommended_poll.set(true);
+    ui.ready.set(true);
+    refresh_validation(hwnd, ui, None);
+    put(
+        hwnd,
+        WARN_TITLE,
+        ui.lang.get().text(
+            "Recommended values loaded",
+            "Рекомендованные значения загружены",
+        ),
+    );
+    put(hwnd,WARN_DETAIL,ui.lang.get().text("Click Apply to save the fast profile. Other choices are unchanged.","Нажмите «Применить», чтобы сохранить быстрый профиль. Остальные настройки не изменены."));
+}
 unsafe fn apply(hwnd: HWND, ui: &Ui) {
     refresh_validation(hwnd, ui, None);
     if let Some(i) = ui.issues.get().iter().position(|v| *v == Issue::Invalid) {
@@ -770,6 +801,11 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
     cfg.duck_percent = percent as u32;
     cfg.ignore_system = ui.system.get();
     cfg.ignore = names(&read(hwnd, IGNORE));
+    cfg.ignore.retain(|n| !protected_executable(n));
+    put(hwnd, IGNORE, &list(&cfg.ignore));
+    if ui.recommended_poll.get() {
+        cfg.poll_ms = RECOMMENDED_POLL_MS;
+    }
     cfg.only = names(&read(hwnd, ONLY));
     if cfg.save(&ui.dir.join("settings.ini")).is_err() {
         message(hwnd,lang.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
@@ -797,6 +833,7 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
         STATUS,
         lang.text("Settings saved", "Настройки сохранены"),
     );
+    ui.recommended_poll.set(false);
     ui.last_status.replace(String::new());
 }
 unsafe fn change_lang(hwnd: HWND, ui: &Ui, lang: Lang) {
@@ -928,6 +965,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             match id {
                 APPLY => apply(hwnd, ui),
+                DEFAULTS => reset_defaults(hwnd, ui),
                 EXIT => {
                     let _ = SetEvent(ui.stop);
                     let _ = DestroyWindow(hwnd);
@@ -1073,7 +1111,7 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 0.3.2"),
+            w!("Hushify 0.3.3"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -1121,6 +1159,7 @@ pub fn run() {
             system: Cell::new(config.ignore_system),
             mode: Cell::new(config.mode),
             theme: Theme::new(),
+            recommended_poll: Cell::new(false),
             ready: Cell::new(false),
             issues: Cell::new([Issue::Fine; 6]),
             selected_issue: Cell::new(None),
@@ -1210,15 +1249,16 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
         (&[FADE_PAUSE],"Fades Spotify down smoothly, then pauses it. After quiet, resumes only if Hushify paused it, and fades back in.","Плавно снижает громкость, затем ставит Spotify на паузу. После тишины возобновляет только свою паузу и плавно возвращает звук."),
         (&[FADE_ONLY],"Reduces Spotify to the remaining-volume percentage without pausing. 0% means fully silent.","Снижает громкость Spotify до указанного остатка без паузы. 0% означает полное приглушение."),
         (&[PAUSE_ONLY],"Pauses Spotify immediately once competing audio is detected. No volume fade.","Ставит Spotify на паузу сразу после обнаружения другого звука. Без плавного затухания."),
-        (&[THRESHOLD,PEAK_L],"Minimum audio peak to count an app as audible. A smaller value detects quieter sounds; 0% detects any nonzero peak. Try 0.5–1%.","Минимальный пик звука, при котором приложение считается слышимым. Меньший порог реагирует на более тихие звуки; 0% — любой ненулевой сигнал. Попробуйте 0,5–1%."),
-        (&[ATTACK,ATTACK_L],"Competing audio must remain audible this long before Spotify is interrupted. 0 ms reacts immediately. Try 200–300 ms.","Сколько времени другой звук должен быть слышен перед приглушением Spotify. 0 мс — мгновенная реакция. Попробуйте 200–300 мс."),
-        (&[RELEASE,RELEASE_L],"Wait this long after other audio becomes quiet before restoring Spotify. 0 ms resumes at the first quiet sample. Try 800–1500 ms.","Время тишины перед восстановлением Spotify. 0 мс — возврат при первом тихом отсчёте. Попробуйте 800–1500 мс."),
-        (&[FADE_OUT,OUT_L],"Time to decrease Spotify volume before a pause or while ducking. 0 ms is abrupt; 200–500 ms is smooth.","Время снижения громкости до паузы или при приглушении. 0 мс — резкое затухание; 200–500 мс — плавное."),
-        (&[FADE_IN,IN_L],"Time to return Spotify to its original volume after the other app stops. 0 ms is immediate; try 200–650 ms.","Время возврата Spotify к исходной громкости после тишины. 0 мс — мгновенно; попробуйте 200–650 мс."),
-        (&[PERCENT,PCT_L],"Only for Fade only mode. Percentage of Spotify's original volume while other audio plays: 0% silent, 100% unchanged.","Только режим «Только затухание». Процент от исходной громкости Spotify при другом звуке: 0% — тишина, 100% — без изменения."),
+        (&[THRESHOLD,PEAK_L],"Minimum audio peak to count an app as audible. A smaller value detects quieter sounds; 0% detects any nonzero peak. Recommended: 0.5%.","Минимальный пик звука, при котором приложение считается слышимым. Меньший порог реагирует на более тихие звуки; 0% — любой ненулевой сигнал. Рекомендуется: 0,5%."),
+        (&[ATTACK,ATTACK_L],"Competing audio must remain audible this long before Spotify is interrupted. 0 ms reacts immediately. Recommended: 75 ms.","Сколько времени другой звук должен быть слышен перед приглушением Spotify. 0 мс — мгновенная реакция. Рекомендуется: 75 мс."),
+        (&[RELEASE,RELEASE_L],"Wait this long after other audio becomes quiet before restoring Spotify. 0 ms resumes at the first quiet sample. Recommended: 500 ms.","Время тишины перед восстановлением Spotify. 0 мс — возврат при первом тихом отсчёте. Рекомендуется: 500 мс."),
+        (&[FADE_OUT,OUT_L],"Time to decrease Spotify volume before a pause or while ducking. 0 ms is abrupt. Recommended: 150 ms.","Время снижения громкости до паузы или при приглушении. 0 мс — резкое затухание. Рекомендуется: 150 мс."),
+        (&[FADE_IN,IN_L],"Time to return Spotify to its original volume after the other app stops. 0 ms is immediate; recommended: 200 ms.","Время возврата Spotify к исходной громкости после тишины. 0 мс — мгновенно; рекомендуется: 200 мс."),
+        (&[PERCENT,PCT_L],"Only for Fade only mode. Percentage of Spotify's original volume while other audio plays: 0% silent, 100% unchanged. Recommended: 0%.","Только режим «Только затухание». Процент от исходной громкости Spotify при другом звуке: 0% — тишина, 100% — без изменения. Рекомендуется: 0%."),
         (&[SYS],"Ignores Windows system-sound sessions such as system notifications. Some apps play notifications in their own sessions; add those apps to the ignore list if needed.","Игнорирует системные аудиосессии Windows. Некоторые приложения проигрывают уведомления сами — при необходимости добавьте их в исключения."),
-        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Enter executable names from Last trigger, separated by commas, e.g. frame-rust.exe, discord.exe. Ignore takes precedence over Only these apps.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую, например frame-rust.exe, discord.exe. Исключения имеют приоритет."),
+        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Enter executable names from Last trigger, separated by commas, e.g. frame-rust.exe, discord.exe. Ignore takes precedence over Only these apps. frame-tools.exe is protected automatically.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую, например frame-rust.exe, discord.exe. Исключения имеют приоритет. frame-tools.exe исключён автоматически."),
         (&[ONLY,ONLY_L],"If filled, only listed executable names may interrupt Spotify. Leave blank to allow all apps except the ignore list.","Если заполнено, Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
+        (&[DEFAULTS],"Loads the recommended low-latency values, including the 75 ms sampling interval. Does not change the mode, exclusions, or startup switches. Click Apply to save.","Загружает рекомендованный быстрый профиль, включая интервал опроса 75 мс. Режим, фильтры и автозапуск не меняются. Нажмите «Применить» для сохранения."),
         (&[APPLY],"Saves your settings. Autoplay runs on the next launch, not when this button is clicked.","Сохраняет настройки. Автовоспроизведение сработает при следующем запуске, а не при нажатии этой кнопки."),
         (&[HIDE],"Hides this window; Hushify keeps monitoring in the tray.","Скрывает окно; Hushify продолжает работу в системном трее."),
         (&[EXIT],"Stops Hushify and restores its own changes to Spotify volume and playback.","Завершает Hushify и восстанавливает внесённые им изменения громкости и воспроизведения."),
@@ -1288,7 +1328,7 @@ unsafe fn refresh_validation(hwnd: HWND, ui: &Ui, preferred: Option<usize>) {
             WARN_TITLE,
             lang.text("Settings ready", "Настройки в норме"),
         );
-        put(hwnd,WARN_DETAIL,lang.text("Hover over a setting to see what it does. Click Apply to save.","Наведите на любую настройку, чтобы узнать, как она работает. Нажмите «Применить» для сохранения."));
+        put(hwnd,WARN_DETAIL,lang.text("Hover over a setting for its explanation and recommended value. Defaults loads the quick profile.","Наведите на настройку, чтобы увидеть описание и рекомендацию. «По умолчанию» загрузит быстрый профиль."));
     }
     let area = layout_rect(16, 358, 624, 590);
     let _ = InvalidateRect(Some(hwnd), Some(&area), false);

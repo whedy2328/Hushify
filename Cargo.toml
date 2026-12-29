@@ -1,6 +1,6 @@
 [package]
 name = "hushify"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 description = "Lightweight local Windows audio priority for Spotify."
 
@@ -35,5 +35,6 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
 
 

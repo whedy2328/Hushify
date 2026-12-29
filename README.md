@@ -5,7 +5,7 @@ network calls, audio recording, Spotify login, admin privileges or extra runtime
 
 ## Download
 
-[Hushify v0.3.2 for Windows x64](dist/Hushify-v0.3.2-Windows-x64.zip)
+[Hushify v0.3.3 for Windows x64](dist/Hushify-v0.3.3-Windows-x64.zip)
 
 **Updating:** exit the old version from its tray icon or via `stop.cmd`. Unzip the
 new archive into the same folder; it contains `settings.example.ini` instead of
@@ -26,7 +26,7 @@ replacing your existing `settings.ini`. Launch `hushify.exe`. The app is unsigne
   duration before interruption and quiet delay. Zero is supported for all detection/fade
   durations and threshold. Zero sensitivity still ignores absolute silence; non-zero
   settings are recommended to prevent rapid interruptions.
-- Include/ignore lists of process names; system sounds are ignored by default. Editable application filters begin empty, with gray examples that are not actual rules. Older full wallpaper presets are removed automatically while custom exclusions are preserved.
+- Include/ignore lists of process names; system sounds are ignored by default. Editable application filters begin empty, with gray examples that are not actual rules. Older full wallpaper presets are removed automatically while custom exclusions are preserved. frame-tools.exe is always ignored to prevent wallpaper-audio monitoring feedback.
 - Detects desktop Spotify using both the executable and audio session identifiers,
   and excludes Spotify-related sessions from competing audio detection.
 - Status displays the last competing application. Hushify.log records triggers and
@@ -103,9 +103,33 @@ Hushify автоматически снижает громкость Spotify п�
 - **Подсказки:** наведите указатель на поле, название параметра или переключатель. Жёлтое предупреждение советует подходящее значение; красное означает недопустимый ввод.
 - **Нулевые значения:** 0 мс = без задержки, 0% чувствительности = любой
   ненулевой сигнал. Для комфортного прослушивания рекомендуются ненулевые
-  значения, например 0,5–1% и ожидание тишины 800–1500 мс.
+  значения, например 0,5% и ожидание тишины 500 мс.
 - **Фильтры:** если звук приглушается неожиданно, проверьте последнее
   срабатывание в панели состояния или Hushify.log и добавьте приложение
   в исключения. Серые примеры внутри пустых полей — только подсказки, а не реальные правила.
 
 
+
+
+## Recommended fast profile / Рекомендованный быстрый профиль
+
+| Setting / Параметр | Default |
+|---|---:|
+| Audio peak / Чувствительность | 0.5% |
+| Sampling / Опрос | 75 ms |
+| Minimum competing sound / Мин. звук | 75 ms |
+| Quiet delay / Ожидание | 500 ms |
+| Fade out / Затухание | 150 ms |
+| Fade in / Возврат | 200 ms |
+| Remaining volume / Остаток звука | 0% |
+
+These are fast, practical starting values rather than measured end-to-end latency.
+The Defaults button restores the numeric settings and sampling interval without
+changing your mode, startup settings, or filters. Click Apply to save them.
+Longer quiet delays can be useful for videos with silent gaps. The frame-tools.exe
+worker is excluded regardless of filters, by design; no editable entry is needed.
+
+Кнопка «По умолчанию» загружает этот профиль без изменения режима и фильтров.
+Ранее сохранённые значения не перезаписываются автоматически. При просмотре
+видео длительную тишину можно настроить отдельно. frame-tools.exe исключён из
+детектора автоматически, отдельная запись в пользовательском списке не нужна.

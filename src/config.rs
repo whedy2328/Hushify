@@ -2,6 +2,19 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+pub const RECOMMENDED_PEAK: f32 = 0.005;
+pub const RECOMMENDED_POLL_MS: u32 = 75;
+pub const RECOMMENDED_ATTACK_MS: u64 = 75;
+pub const RECOMMENDED_QUIET_MS: u64 = 500;
+pub const RECOMMENDED_FADE_OUT_MS: u64 = 150;
+pub const RECOMMENDED_FADE_IN_MS: u64 = 200;
+pub const RECOMMENDED_DUCK_PERCENT: u32 = 0;
+
+// Frame-Rust's audio monitoring worker can otherwise react to the same playback.
+pub fn protected_executable(name: &str) -> bool {
+    name.eq_ignore_ascii_case("frame-tools.exe")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     FadePause,
@@ -32,13 +45,13 @@ impl Default for Config {
             enabled: true,
             autoplay: false,
             mode: Mode::FadePause,
-            threshold: 0.015,
-            poll_ms: 120,
-            attack_ms: 240,
-            release_ms: 2000,
-            fade_out_ms: 450,
-            fade_in_ms: 650,
-            duck_percent: 0,
+            threshold: RECOMMENDED_PEAK,
+            poll_ms: RECOMMENDED_POLL_MS,
+            attack_ms: RECOMMENDED_ATTACK_MS,
+            release_ms: RECOMMENDED_QUIET_MS,
+            fade_out_ms: RECOMMENDED_FADE_OUT_MS,
+            fade_in_ms: RECOMMENDED_FADE_IN_MS,
+            duck_percent: RECOMMENDED_DUCK_PERCENT,
             ignore: HashSet::new(),
             only: HashSet::new(),
             ignore_system: true,
@@ -134,6 +147,7 @@ impl Config {
         if !new_ignore_list && LEGACY_PRESET.iter().all(|n| c.ignore.contains(*n)) {
             c.ignore.retain(|n| !LEGACY_PRESET.contains(&n.as_str()));
         }
+        c.ignore.retain(|n| !protected_executable(n));
         c
     }
     pub fn to_text(&self) -> String {
@@ -154,7 +168,9 @@ impl Config {
         fs::write(p, self.to_text())
     }
     pub fn allows(&self, name: &str) -> bool {
-        !self.ignore.contains(name) && (self.only.is_empty() || self.only.contains(name))
+        !protected_executable(name)
+            && !self.ignore.contains(name)
+            && (self.only.is_empty() || self.only.contains(name))
     }
 }
 #[cfg(test)]
@@ -178,8 +194,20 @@ mod tests {
         let mut deliberate = Config::default();
         deliberate.ignore =
             names("frame-rust.exe,frame-tools.exe,frame-worker.exe,frame-rust-worker.exe");
-        assert_eq!(Config::from_text(&deliberate.to_text()), deliberate);
+        let mut expected = deliberate.clone();
+        expected.ignore.remove("frame-tools.exe");
+        assert_eq!(Config::from_text(&deliberate.to_text()), expected);
         assert!(Config::default().ignore.is_empty());
+    }
+    #[test]
+    fn recommended_profile_matches_example_and_protected_process_never_triggers() {
+        let c = Config::default();
+        assert_eq!(c, Config::from_text(include_str!("../settings.ini")));
+        assert!(!c.allows("frame-tools.exe"));
+        assert!(!c.allows("FRAME-TOOLS.EXE"));
+        assert!(c.allows("frame-rust.exe"));
+        let c = Config::from_text("ignore_list_version=2\nonly=frame-tools.exe\nignore=");
+        assert!(!c.allows("frame-tools.exe"));
     }
     #[test]
     fn validation() {
