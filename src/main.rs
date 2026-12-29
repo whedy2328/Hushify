@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+#[cfg(any(windows, test))]
+mod diagnostics;
 mod i18n;
 mod policy;
 mod repeat_guard;

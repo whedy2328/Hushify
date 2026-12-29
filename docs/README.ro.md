@@ -22,7 +22,9 @@ Pictograma și traducerile sunt încorporate în EXE. Fișierele de configurare 
 - **Ieșire:** Ieșire din fereastră sau tray. Dacă minimizarea în tray la închidere este activă, X ascunde fereastra; altfel închide Hushify.
 - **Temă:** interfața și meniul de limbă urmează automat tema luminoasă sau întunecată a aplicațiilor Windows.
 
-În setările avansate poți modifica sensibilitatea, durata minimă a sunetului, timpul de liniște și filtrele. Implicit: 0,05%, sunet minim 0 ms, liniște 100 ms; eșantionare 50 ms. Reacția depinde de Windows și Spotify. EcoQoS și prioritate joasă; folosește `hushify.exe --normal-priority` pentru diagnosticarea întârzierii. Este necesar Spotify desktop local cu sesiune media Windows. Spotify web și Spotify Connect la distanță nu sunt acceptate. Sunetul nu este înregistrat, transmis sau modificat.
+În setările avansate poți modifica sensibilitatea, durata minimă a sunetului, timpul de liniște și filtrele. Implicit: 0%, sunet minim 0 ms, liniște 0 ms; eșantionare 50 ms. Reacția depinde de Windows și Spotify. EcoQoS și prioritate joasă; folosește `hushify.exe --normal-priority` pentru diagnosticarea întârzierii. Este necesar Spotify desktop local cu sesiune media Windows. Spotify web și Spotify Connect la distanță nu sunt acceptate. Sunetul nu este înregistrat, transmis sau modificat.
+
+Jurnalul de diagnostic este implicit dezactivat. Activează-l în setările avansate pentru a înregistra numele EXE, setările, vârfurile audio și evenimentele media la un interval țintă de 20 ms. Două fișiere de maximum 8 MiB: Hushify.log și Hushify.previous.log. Verifică jurnalul înainte de atașarea voluntară la un issue. Nu se înregistrează audio, titluri, URL-uri sau căi complete.
 
 ## Compilare
 

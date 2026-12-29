@@ -22,7 +22,9 @@
 - **退出：** 可通过窗口或托盘退出。启用关闭时最小化到托盘，X 隐藏窗口；否则退出 Hushify。
 - **主题：** 界面和语言菜单自动跟随 Windows 应用的浅色或深色设置。
 
-在高级设置中调整灵敏度、最短声音时长、静音等待和应用筛选。默认：0.05%，最短声音 0 毫秒，静音等待 100 毫秒；采样 50 毫秒。实际响应取决于 Windows 和 Spotify。启用 EcoQoS 和低优先级；延迟排查时可使用 `hushify.exe --normal-priority`。需要具有 Windows 媒体会话的本地 Spotify 桌面版。不支持网页版或远程 Spotify Connect。不会录制、传输或修改音频。
+在高级设置中调整灵敏度、最短声音时长、静音等待和应用筛选。默认：0%，最短声音 0 毫秒，静音等待 0 毫秒；采样 50 毫秒。实际响应取决于 Windows 和 Spotify。启用 EcoQoS 和低优先级；延迟排查时可使用 `hushify.exe --normal-priority`。需要具有 Windows 媒体会话的本地 Spotify 桌面版。不支持网页版或远程 Spotify Connect。不会录制、传输或修改音频。
+
+诊断日志默认关闭。可在高级设置中启用，以目标 20 毫秒间隔在本地记录 EXE 名称、设置、音频峰值和媒体控制事件。最多保留两个 8 MiB 文件：Hushify.log 和 Hushify.previous.log。请先检查日志，再自愿附加到 Issue。不会记录实际音频、曲名、网址或完整路径。
 
 ## 构建
 

@@ -22,7 +22,9 @@ Simge ve çeviriler EXE dosyasına gömülüdür. Ayar dosyaları tercihler kayd
 - **Çıkış:** Pencere veya tepsiden çıkın. Tepsiye küçültme açıksa X pencereyi gizler; kapalıysa Hushify'ı sonlandırır.
 - **Tema:** arayüz ve dil menüsü Windows uygulamalarının açık veya koyu temasını otomatik olarak izler.
 
-Gelişmiş ayarlarda hassasiyet, minimum ses süresi, sessizlik beklemesi ve filtreleri ayarlayın. Varsayılan: %0,05, minimum ses 0 ms, sessizlik 100 ms; örnekleme 50 ms. Tepki süresi Windows ve Spotify'a bağlıdır. EcoQoS ve düşük öncelik; gecikme sorunlarında `hushify.exe --normal-priority` kullanın. Windows medya oturumu olan yerel Spotify masaüstü gerekir. Web Spotify ve uzak Spotify Connect desteklenmez. Ses kaydedilmez, aktarılmaz veya değiştirilmez.
+Gelişmiş ayarlarda hassasiyet, minimum ses süresi, sessizlik beklemesi ve filtreleri ayarlayın. Varsayılan: %0, minimum ses 0 ms, sessizlik 0 ms; örnekleme 50 ms. Tepki süresi Windows ve Spotify'a bağlıdır. EcoQoS ve düşük öncelik; gecikme sorunlarında `hushify.exe --normal-priority` kullanın. Windows medya oturumu olan yerel Spotify masaüstü gerekir. Web Spotify ve uzak Spotify Connect desteklenmez. Ses kaydedilmez, aktarılmaz veya değiştirilmez.
+
+Tanılama günlüğü varsayılan olarak kapalıdır. EXE adlarını, ayarları, ses tepe değerlerini ve medya olaylarını 20 ms hedef aralıkla yerel olarak kaydetmek için gelişmiş ayarlarda açın. En fazla 8 MiB boyutunda iki dosya: Hushify.log ve Hushify.previous.log. GitHub issue'ya gönüllü eklemeden önce günlüğü inceleyin. Ses, parça başlıkları, URL ve tam dosya yolları kaydedilmez.
 
 ## Derleme
 

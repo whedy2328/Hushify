@@ -22,7 +22,9 @@ L’icône et les traductions sont intégrées à l’EXE. Les fichiers de confi
 - **Quitter :** Quittez depuis la fenêtre ou la zone de notification. Si Fermer vers la zone de notification est activé, X masque la fenêtre; sinon, X quitte Hushify.
 - **Thème :** l’interface et le menu des langues suivent automatiquement le mode clair ou sombre des applications Windows.
 
-Les paramètres avancés permettent de modifier la sensibilité, la durée sonore minimale, l’attente de silence et les filtres. Défauts : 0,05 %, son minimal 0 ms, silence 100 ms; échantillonnage 50 ms. La réactivité dépend de Windows et Spotify. EcoQoS et priorité basse; `hushify.exe --normal-priority` pour diagnostiquer la latence. Spotify de bureau local et une session multimédia Windows sont requis. Spotify web et Connect distant ne sont pas pris en charge. Le son n'est ni enregistré, ni transmis, ni modifié.
+Les paramètres avancés permettent de modifier la sensibilité, la durée sonore minimale, l’attente de silence et les filtres. Défauts : 0 %, son minimal 0 ms, silence 0 ms; échantillonnage 50 ms. La réactivité dépend de Windows et Spotify. EcoQoS et priorité basse; `hushify.exe --normal-priority` pour diagnostiquer la latence. Spotify de bureau local et une session multimédia Windows sont requis. Spotify web et Connect distant ne sont pas pris en charge. Le son n'est ni enregistré, ni transmis, ni modifié.
+
+Le journal de diagnostic est désactivé par défaut. Activez-le dans les paramètres avancés pour enregistrer localement les noms EXE, réglages, pics audio et événements média à un intervalle cible de 20 ms. Deux fichiers de 8 Mio maximum : Hushify.log et Hushify.previous.log. Vérifiez le journal avant de le joindre volontairement à un ticket. Aucun audio, titre, URL ou chemin complet n'est enregistré.
 
 ## Compilation
 

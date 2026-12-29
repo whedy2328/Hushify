@@ -22,7 +22,9 @@ L’icona e le traduzioni sono integrate nell’EXE. I file delle impostazioni v
 - **Esci:** Esci dalla finestra o dal tray. Con la chiusura nell'area di notifica attiva, X nasconde la finestra; altrimenti chiude Hushify.
 - **Tema:** l'interfaccia e il menu della lingua seguono automaticamente la modalità chiara o scura delle app di Windows.
 
-Nelle impostazioni avanzate puoi modificare sensibilità, durata minima del suono, attesa di silenzio e filtri. Predefiniti: 0,05%, suono minimo 0 ms, silenzio 100 ms; campionamento 50 ms. La risposta dipende da Windows e Spotify. EcoQoS e priorità bassa; `hushify.exe --normal-priority` per diagnosticare la latenza. Serve Spotify desktop locale con sessione multimediale Windows. Spotify web e Spotify Connect remoto non sono supportati. L'audio non viene registrato, trasmesso o modificato.
+Nelle impostazioni avanzate puoi modificare sensibilità, durata minima del suono, attesa di silenzio e filtri. Predefiniti: 0%, suono minimo 0 ms, silenzio 0 ms; campionamento 50 ms. La risposta dipende da Windows e Spotify. EcoQoS e priorità bassa; `hushify.exe --normal-priority` per diagnosticare la latenza. Serve Spotify desktop locale con sessione multimediale Windows. Spotify web e Spotify Connect remoto non sono supportati. L'audio non viene registrato, trasmesso o modificato.
+
+Il registro diagnostico è disattivato per impostazione predefinita. Attivalo nelle impostazioni avanzate per registrare localmente nomi EXE, impostazioni, picchi audio ed eventi multimediali con intervallo obiettivo di 20 ms. Due file fino a 8 MiB: Hushify.log e Hushify.previous.log. Controlla il registro prima di allegarlo volontariamente a una issue. Audio, titoli, URL e percorsi completi non vengono registrati.
 
 ## Compilazione
 

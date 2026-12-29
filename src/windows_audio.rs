@@ -1,9 +1,8 @@
-use crate::config::{Config, POLL_MS};
+use crate::config::{sensitivity_text, Config, DIAGNOSTIC_POLL_MS, POLL_MS};
+use crate::diagnostics::Diagnostics;
 use crate::policy::{should_pause, should_resume, spotify_identity, DetectionGate};
 use crate::repeat_guard::{Notice, RepeatGuard};
 use std::collections::HashMap;
-use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -42,17 +41,78 @@ pub fn executable_dir() -> PathBuf {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."))
 }
-pub fn log(dir: &Path, message: &str, fresh: bool) {
-    let path = dir.join("Hushify.log");
-    let reset = fresh || fs::metadata(&path).is_ok_and(|m| m.len() > 256_000);
-    if let Ok(mut f) = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(reset)
-        .append(!reset)
-        .open(path)
-    {
-        let _ = writeln!(f, "{message}");
+fn log(diag: &mut Diagnostics, message: &str, _fresh: bool) {
+    diag.event("event", message);
+}
+fn log_settings(diag: &mut Diagnostics, cfg: &Config, rev: u64) {
+    if !diag.active() {
+        return;
+    }
+    // Only executable basenames, never supplied filesystem paths or arbitrary text.
+    let safe_names = |set: &std::collections::HashSet<String>| {
+        let mut names = set
+            .iter()
+            .filter_map(|s| s.rsplit(['\\', '/']).next())
+            .filter(|s| s.ends_with(".exe") && s.len() <= 128)
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names.join(",")
+    };
+    unsafe {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{
+            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+        };
+        let key = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let mut build = [0u16; 64];
+        let mut bytes = (build.len() * 2) as u32;
+        let build_ok = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(build.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        ) == windows::Win32::Foundation::ERROR_SUCCESS;
+        let build = if build_ok {
+            String::from_utf16_lossy(&build[..(bytes as usize / 2).min(build.len())])
+                .trim_end_matches('\0')
+                .to_string()
+        } else {
+            "unknown".into()
+        };
+        let mut ubr = 0u32;
+        let mut size = 4u32;
+        let has_ubr = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            w!("UBR"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut ubr as *mut u32).cast()),
+            Some(&mut size),
+        ) == windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetPriorityClass, GetProcessInformation, ProcessPowerThrottling,
+            PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            PROCESS_POWER_THROTTLING_STATE,
+        };
+        let proc = GetCurrentProcess();
+        let mut power = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ..Default::default()
+        };
+        let eco = GetProcessInformation(
+            proc,
+            ProcessPowerThrottling,
+            (&mut power as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+        .is_ok()
+            && power.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED != 0;
+        diag.event("settings",&format!("rev={rev} windows_build={build}.{} sensitivity_pct={} min_sound_ms={} quiet_ms={} poll_ms={} autoplay={} close_to_tray={} ignore_count={} ignore_exe=[{}] only_count={} only_exe=[{}] system_sounds=always_ignored priority_class={} ecoqos={}",
+            if has_ubr {ubr.to_string()} else {"unknown".into()},sensitivity_text(cfg.sensitivity),cfg.min_sound_ms,cfg.quiet_ms,DIAGNOSTIC_POLL_MS,cfg.autoplay,cfg.close_to_tray,cfg.ignore.len(),safe_names(&cfg.ignore),cfg.only.len(),safe_names(&cfg.only),GetPriorityClass(proc),eco));
     }
 }
 struct Handle(HANDLE);
@@ -115,6 +175,7 @@ unsafe fn scan(
     managers: &[IAudioSessionManager2],
     cfg: &Config,
     pending_app: Option<&str>,
+    diag: &mut Diagnostics,
 ) -> Option<Snapshot> {
     let mut result = Snapshot {
         spotify_count: 0,
@@ -124,11 +185,17 @@ unsafe fn scan(
     };
     let mut names = HashMap::<u32, Option<String>>::new();
     let mut valid = 0;
-    for manager in managers {
+    for (endpoint, manager) in managers.iter().enumerate() {
         let Ok(sessions) = manager.GetSessionEnumerator() else {
+            if diag.active() {
+                diag.event("scan", &format!("endpoint={endpoint} enumeration_failed"));
+            }
             continue;
         };
         let Ok(count) = sessions.GetCount() else {
+            if diag.active() {
+                diag.event("scan", &format!("endpoint={endpoint} session_count_failed"));
+            }
             continue;
         };
         valid += 1;
@@ -163,58 +230,97 @@ unsafe fn scan(
             let is_spotify = !system
                 && (spotify_identity(name, &session_id) || spotify_identity(name, &instance));
             let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
+                if diag.active() {
+                    diag.event("session",&format!("endpoint={endpoint} app={name:?} pid={pid} volume_interface_unavailable"));
+                }
                 continue;
             };
-            let active = control
-                .GetState()
-                .is_ok_and(|v| v == AudioSessionStateActive);
-            if is_spotify {
-                if active
-                    && volume.GetMute().is_ok_and(|m| !m.as_bool())
-                    && volume.GetMasterVolume().is_ok_and(|v| v > 0.0)
-                {
-                    result.audible_spotify = true;
-                }
-                result.spotify_count += 1;
-                continue;
-            }
-            // Never count system sound sessions, unknown processes or Hushify itself by accident.
+            let state = control.GetState().ok();
+            let active = state == Some(AudioSessionStateActive);
             let label = if system { "system sounds" } else { name };
-            // Avoid self-triggering on other Spotify helper sessions, without changing their volume.
             let spotify_related = name.starts_with("spotify")
                 || session_id.to_ascii_lowercase().contains("spotify")
                 || instance.to_ascii_lowercase().contains("spotify");
-            if spotify_related
-                || system
-                || label.is_empty()
-                || matches!(label, "hushify.exe" | "audiodg.exe")
-                || pending_app == Some(label)
-                || !cfg.allows(label)
-                || !active
-                || !volume.GetMute().is_ok_and(|v| !v.as_bool())
-                || !volume.GetMasterVolume().is_ok_and(|v| v > 0.0)
-            {
+            // Do not request meters or volume for excluded sources during ordinary operation.
+            let static_reason = if is_spotify {
+                "spotify"
+            } else if spotify_related {
+                "spotify_helper"
+            } else if system {
+                "system_sound"
+            } else if label.is_empty() {
+                "unknown_process"
+            } else if matches!(label, "hushify.exe" | "audiodg.exe") {
+                "self_or_audio_engine"
+            } else if pending_app == Some(label) {
+                "temporary_exclusion"
+            } else if !cfg.allows(label) {
+                "app_filter"
+            } else if !active {
+                "inactive"
+            } else {
+                "candidate"
+            };
+            let check_volume = diag.active()
+                || (active && (static_reason == "spotify" || static_reason == "candidate"));
+            let muted = if check_volume {
+                volume.GetMute().ok().map(|m| m.as_bool())
+            } else {
+                None
+            };
+            let gain = if check_volume {
+                volume.GetMasterVolume().ok()
+            } else {
+                None
+            };
+            let unmuted = muted == Some(false) && gain.is_some_and(|v| v > 0.0);
+            let candidate = static_reason == "candidate" && unmuted;
+            let peak = if diag.active() || candidate {
+                control
+                    .cast::<IAudioMeterInformation>()
+                    .and_then(|v| v.GetPeakValue())
+                    .ok()
+            } else {
+                None
+            };
+            let competes = candidate && peak.is_some_and(|v| v > 0.0 && v >= cfg.detection_peak());
+            if diag.active() {
+                let reason = if static_reason != "candidate" {
+                    static_reason
+                } else if muted != Some(false) {
+                    "muted_or_unknown"
+                } else if !gain.is_some_and(|v| v > 0.0) {
+                    "volume_zero_or_unknown"
+                } else if peak.is_none() {
+                    "meter_unavailable"
+                } else if competes {
+                    "competing"
+                } else {
+                    "below_threshold"
+                };
+                diag.event("meter",&format!("endpoint={endpoint} app={label:?} pid={pid} active={active} muted={muted:?} volume_pct={:?} peak_pct={:?} reason={reason}",
+                    gain.map(|v|v*100.0),peak.map(|v|v*100.0)));
+            }
+            if is_spotify {
+                result.audible_spotify |= active && unmuted;
+                result.spotify_count += 1;
                 continue;
             }
-            if let Ok(peak) = control
-                .cast::<IAudioMeterInformation>()
-                .and_then(|v| v.GetPeakValue())
-            {
-                if peak > 0.0 && peak >= cfg.detection_peak() {
-                    if result
-                        .competitor
-                        .as_ref()
-                        .is_some_and(|(previous, _)| previous != label)
-                    {
-                        result.mixed_sources = true;
-                    }
-                    if result
-                        .competitor
-                        .as_ref()
-                        .is_none_or(|(_, prev)| peak > *prev)
-                    {
-                        result.competitor = Some((label.to_string(), peak));
-                    }
+            if competes {
+                let peak = peak.unwrap_or_default();
+                if result
+                    .competitor
+                    .as_ref()
+                    .is_some_and(|(previous, _)| previous != label)
+                {
+                    result.mixed_sources = true;
+                }
+                if result
+                    .competitor
+                    .as_ref()
+                    .is_none_or(|(_, prev)| peak > *prev)
+                {
+                    result.competitor = Some((label.to_string(), peak));
                 }
             }
         }
@@ -283,7 +389,12 @@ impl PauseState {
             }
         }
     }
-    fn pause(&mut self, manager: &mut Option<MediaManager>, now: u64) -> bool {
+    fn pause(
+        &mut self,
+        manager: &mut Option<MediaManager>,
+        now: u64,
+        diag: &mut Diagnostics,
+    ) -> bool {
         if self.tried || self.user_override {
             return self.session.is_some();
         }
@@ -292,12 +403,28 @@ impl PauseState {
             *manager = MediaManager::RequestAsync().ok().and_then(wait_async);
         }
         let Some(s) = manager.as_ref().and_then(spotify_media) else {
+            diag.event("media", "pause skipped: Spotify media session unavailable");
             return false;
         };
-        if status(&s) != Some(Playback::Playing) {
+        let before = status(&s);
+        if before != Some(Playback::Playing) {
+            if diag.active() {
+                diag.event("media", &format!("pause skipped: playback={before:?}"));
+            }
             return false;
         }
-        if s.TryPauseAsync().ok().and_then(wait_async) == Some(true) {
+        let start = Instant::now();
+        let accepted = s.TryPauseAsync().ok().and_then(wait_async);
+        if diag.active() {
+            diag.event(
+                "media",
+                &format!(
+                    "TryPauseAsync result={accepted:?} elapsed_ms={}",
+                    start.elapsed().as_millis()
+                ),
+            );
+        }
+        if accepted == Some(true) {
             self.confirmed = status(&s) == Some(Playback::Paused);
             self.initiated = now;
             self.session = Some(s);
@@ -306,7 +433,7 @@ impl PauseState {
             false
         }
     }
-    fn resume(&mut self) {
+    fn resume(&mut self, diag: &mut Diagnostics) {
         if let Some(s) = self.session.take() {
             // The async command can be accepted before Spotify updates its reported state.
             // Give an unconfirmed owned pause a short grace period, never send a blind toggle.
@@ -324,8 +451,21 @@ impl PauseState {
                     }
                 }
             }
-            if should_resume(true, status(&s) == Some(Playback::Paused)) {
-                let _ = s.TryPlayAsync().ok().and_then(wait_async);
+            let before = status(&s);
+            if should_resume(true, before == Some(Playback::Paused)) {
+                let start = Instant::now();
+                let accepted = s.TryPlayAsync().ok().and_then(wait_async);
+                if diag.active() {
+                    diag.event(
+                        "media",
+                        &format!(
+                            "TryPlayAsync result={accepted:?} elapsed_ms={}",
+                            start.elapsed().as_millis()
+                        ),
+                    );
+                }
+            } else if diag.active() {
+                diag.event("media", &format!("resume skipped: playback={before:?}"));
             }
         }
         *self = Self::new();
@@ -349,7 +489,7 @@ impl AutoPlay {
         now: u64,
         quiet: bool,
         allowed: bool,
-        dir: &Path,
+        diag: &mut Diagnostics,
     ) {
         if !allowed {
             self.pending = false;
@@ -361,7 +501,7 @@ impl AutoPlay {
         if now >= 60000 {
             self.pending = false;
             log(
-                dir,
+                diag,
                 "Autoplay: timed out waiting for Spotify or quiet audio.",
                 false,
             );
@@ -378,17 +518,17 @@ impl AutoPlay {
             match status(&session) {
                 Some(s) if s == Playback::Playing => {
                     self.pending = false;
-                    log(dir, "Autoplay: Spotify already playing.", false);
+                    log(diag, "Autoplay: Spotify already playing.", false);
                 }
                 Some(s)
                     if s == Playback::Paused || s == Playback::Stopped || s == Playback::Opened =>
                 {
                     self.pending = false;
                     if session.TryPlayAsync().ok().and_then(wait_async) == Some(true) {
-                        log(dir, "Autoplay: resumed Spotify.", false);
+                        log(diag, "Autoplay: resumed Spotify.", false);
                     } else {
                         log(
-                            dir,
+                            diag,
                             "Autoplay: Spotify did not accept the play request.",
                             false,
                         );
@@ -407,10 +547,10 @@ fn set_status(state: &State, text: String) {
     }
 }
 // Request the same two operating-system mechanisms used by Windows Efficiency Mode.
-fn enable_efficiency(dir: &Path) {
+fn enable_efficiency(diag: &mut Diagnostics) {
     if std::env::args().any(|a| a == "--normal-priority") {
         log(
-            dir,
+            diag,
             "Efficiency mode: bypassed via --normal-priority.",
             false,
         );
@@ -450,25 +590,24 @@ fn enable_efficiency(dir: &Path) {
         let eco_confirmed = eco_read.is_ok()
             && actual.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED != 0
             && actual.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED != 0;
-        log(dir,&format!("Efficiency mode: EcoQoS request={}, verified={}, low priority request={}, verified={}.",eco_result.is_ok(),eco_confirmed,priority_result.is_ok(),GetPriorityClass(process)==IDLE_PRIORITY_CLASS.0),false);
+        log(diag,&format!("Efficiency mode: EcoQoS request={}, verified={}, low priority request={}, verified={}.",eco_result.is_ok(),eco_confirmed,priority_result.is_ok(),GetPriorityClass(process)==IDLE_PRIORITY_CLASS.0),false);
     }
 }
 pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf, notify_hwnd: usize) {
-    log(
-        &dir,
-        "Hushify v1.0.0 starting. Local audio meters and targeted media controls only.",
-        true,
-    );
-    enable_efficiency(&dir);
-    if let Err(e) = unsafe { worker_inner(&state, &stop, &dir, notify_hwnd) } {
-        log(&dir, &format!("Audio backend error: {e}"), false);
+    let mut diag = Diagnostics::new(&dir);
+    if let Ok(s) = state.lock() {
+        diag.set_enabled(s.config.diagnostics);
+    }
+    enable_efficiency(&mut diag);
+    if let Err(e) = unsafe { worker_inner(&state, &stop, &mut diag, notify_hwnd) } {
+        diag.event("error", &format!("Audio backend error: {e}"));
         set_status(&state, format!("Audio backend error: {e}"));
     }
 }
 unsafe fn worker_inner(
     state: &State,
     stop: &AtomicBool,
-    dir: &Path,
+    diag: &mut Diagnostics,
     notify_hwnd: usize,
 ) -> Result<()> {
     RoInitialize(RO_INIT_MULTITHREADED)?;
@@ -479,6 +618,7 @@ unsafe fn worker_inner(
         let s = state.lock().unwrap();
         (s.config.clone(), s.revision)
     };
+    log_settings(diag, &cfg, rev);
     let mut media = None;
     let mut pause = PauseState::new();
     let mut autoplay = AutoPlay::new(cfg.autoplay);
@@ -496,19 +636,22 @@ unsafe fn worker_inner(
     let mut mixed = false;
     let mut previous_pending: Option<String> = None;
     while !stop.load(Ordering::Acquire) {
+        let cycle_start = Instant::now();
         let now = clock.elapsed().as_millis() as u64;
         let changed = state
             .lock()
             .ok()
             .and_then(|s| (rev != s.revision).then(|| (s.config.clone(), s.revision)));
         if let Some((new_cfg, new_rev)) = changed {
+            diag.set_enabled(new_cfg.diagnostics);
+            log_settings(diag, &new_cfg, new_rev);
             let priority_changed = cfg.ignore != new_cfg.ignore
                 || cfg.only != new_cfg.only
                 || cfg.sensitivity != new_cfg.sensitivity
                 || cfg.min_sound_ms != new_cfg.min_sound_ms
                 || cfg.quiet_ms != new_cfg.quiet_ms;
             if priority_changed {
-                pause.resume();
+                pause.resume(diag);
                 cfg = new_cfg;
                 rev = new_rev;
                 busy = false;
@@ -524,7 +667,19 @@ unsafe fn worker_inner(
             }
         }
         if last_refresh == 0 || now.saturating_sub(last_refresh) >= 3000 {
-            sources = managers(&devices).unwrap_or_default();
+            sources = match managers(&devices) {
+                Ok(v) => v,
+                Err(e) => {
+                    diag.event("error", &format!("Audio device refresh failed: {e}"));
+                    Vec::new()
+                }
+            };
+            if diag.active() {
+                diag.event(
+                    "device",
+                    &format!("active_output_endpoints={}", sources.len()),
+                );
+            }
             last_refresh = now.max(1);
         }
         let pending_app = state
@@ -533,7 +688,7 @@ unsafe fn worker_inner(
             .and_then(|s| s.notice.as_ref().map(|n| n.app.clone()));
         let pending_started = pending_app.is_some() && pending_app != previous_pending;
         previous_pending = pending_app.clone();
-        if let Some(snapshot) = scan(&sources, &cfg, pending_app.as_deref()) {
+        if let Some(snapshot) = scan(&sources, &cfg, pending_app.as_deref(), diag) {
             healthy = true;
             // While the question is open, skip only the suspect app. If nothing else
             // is audible, release our pause immediately rather than chattering.
@@ -543,7 +698,7 @@ unsafe fn worker_inner(
                 original_source = None;
                 mixed = false;
                 last_logged.clear();
-                pause.resume();
+                pause.resume(diag);
             }
             spotify_count = snapshot.spotify_count;
             let before_busy = busy;
@@ -563,7 +718,7 @@ unsafe fn worker_inner(
                 }
                 if busy && (!before_busy || last_logged != *name) {
                     log(
-                        dir,
+                        diag,
                         &format!("Trigger: {last_trigger}; Spotify sessions: {spotify_count}"),
                         false,
                     );
@@ -578,8 +733,8 @@ unsafe fn worker_inner(
                 original_source = None;
                 mixed = false;
                 last_logged.clear();
-                pause.resume();
-                log(dir, "Quiet; resumed only owned Spotify pause.", false);
+                pause.resume(diag);
+                log(diag, "Quiet; resumed only owned Spotify pause.", false);
             }
             if should_pause(
                 busy && audible,
@@ -587,7 +742,7 @@ unsafe fn worker_inner(
                 pause.tried,
                 pause.user_override,
             ) {
-                if pause.pause(&mut media, now) {
+                if pause.pause(&mut media, now, diag) {
                     if !mixed {
                         if let Some(app) = original_source.as_deref() {
                             let now = clock.elapsed().as_millis() as u64;
@@ -601,7 +756,7 @@ unsafe fn worker_inner(
                             ) {
                                 if let Ok(mut s) = state.lock() {
                                     if s.notice.is_none() {
-                                        log(dir,&format!("{} quick pauses in {} ms attributed to {}; asking about exclusion.",n.cycles,n.elapsed_ms,n.app),false);
+                                        log(diag,&format!("{} quick pauses in {} ms attributed to {}; asking about exclusion.",n.cycles,n.elapsed_ms,n.app),false);
                                         s.notice = Some(n);
                                         // Wake the UI immediately; the backup timer remains for state updates.
                                         let _ = PostMessageW(
@@ -617,11 +772,15 @@ unsafe fn worker_inner(
                     } else {
                         repeat.reset();
                     }
-                    log(dir, "Paused Spotify through Windows media controls.", false);
+                    log(
+                        diag,
+                        "Paused Spotify through Windows media controls.",
+                        false,
+                    );
                 } else {
                     repeat.reset();
                     log(
-                        dir,
+                        diag,
                         "Spotify media control unavailable or not playing; no pause sent.",
                         false,
                     );
@@ -635,14 +794,14 @@ unsafe fn worker_inner(
             original_source = None;
             mixed = false;
             repeat.reset();
-            pause.resume();
+            pause.resume(diag);
         }
         autoplay.step(
             &mut media,
             now,
             healthy && !busy && !audible,
             cfg.autoplay,
-            dir,
+            diag,
         );
         let label = if !healthy {
             "Waiting for audio device"
@@ -660,9 +819,25 @@ unsafe fn worker_inner(
             "Listening"
         };
         set_status(state, format!("{label} | Last: {last_trigger}"));
-        std::thread::sleep(Duration::from_millis(POLL_MS as u64));
+        if diag.active() {
+            let playback = pause.session.as_ref().and_then(status).or_else(|| {
+                media
+                    .as_ref()
+                    .and_then(spotify_media)
+                    .as_ref()
+                    .and_then(status)
+            });
+            diag.event("sample",&format!("rev={rev} healthy={healthy} competing_audio={audible} gate_busy={busy} spotify_sessions={spotify_count} spotify_playback={playback:?} owned_pause={} confirmed={} tried={} manual_override={} suspect={pending_app:?} source={original_source:?} mixed={mixed} last_trigger={last_trigger:?} state={label:?} iteration_ms={}",
+                pause.session.is_some(),pause.confirmed,pause.tried,pause.user_override,cycle_start.elapsed().as_millis()));
+            let remaining = Duration::from_millis(DIAGNOSTIC_POLL_MS as u64)
+                .saturating_sub(cycle_start.elapsed());
+            std::thread::sleep(remaining.max(Duration::from_millis(1)));
+        } else {
+            std::thread::sleep(Duration::from_millis(POLL_MS as u64));
+        }
     }
-    pause.resume();
-    log(dir, "Stopped; owned Spotify pause released.", false);
+    pause.resume(diag);
+    log(diag, "Stopped; owned Spotify pause released.", false);
+    diag.flush();
     Ok(())
 }

@@ -3,15 +3,17 @@ use std::fs;
 use std::path::Path;
 
 // 1 unit = 0.001 percentage points; integer storage avoids rounding drift.
-pub const DEFAULT_SENSITIVITY: u32 = 50; // 0.05%
+pub const DEFAULT_SENSITIVITY: u32 = 0; // any nonzero peak
 pub const DEFAULT_MIN_SOUND_MS: u32 = 0;
-pub const DEFAULT_QUIET_MS: u32 = 100;
+pub const DEFAULT_QUIET_MS: u32 = 0;
 pub const MAX_DELAY_MS: u32 = 600_000;
 pub const POLL_MS: u32 = 50;
+pub const DIAGNOSTIC_POLL_MS: u32 = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub autoplay: bool,
+    pub diagnostics: bool,
     pub ignore: HashSet<String>,
     pub only: HashSet<String>,
     pub close_to_tray: bool,
@@ -23,6 +25,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             autoplay: false,
+            diagnostics: false,
             ignore: HashSet::new(),
             only: HashSet::new(),
             close_to_tray: true,
@@ -75,6 +78,7 @@ impl Config {
             let v = value.trim();
             match key.trim() {
                 "autoplay" => c.autoplay = bool_value(v),
+                "diagnostics" => c.diagnostics = bool_value(v),
                 "close_to_tray" => c.close_to_tray = bool_value(v),
                 "sensitivity_pct" => {
                     if let Some(n) = parse_sensitivity(v) {
@@ -110,8 +114,8 @@ impl Config {
         c
     }
     pub fn to_text(&self) -> String {
-        format!("autoplay={}\nclose_to_tray={}\nsensitivity_pct={}\nmin_sound_ms={}\nquiet_ms={}\nignore_list_version=2\nignore={}\nonly={}\n",
-            self.autoplay,self.close_to_tray,sensitivity_text(self.sensitivity),self.min_sound_ms,self.quiet_ms,list(&self.ignore),list(&self.only))
+        format!("autoplay={}\ndiagnostics={}\nclose_to_tray={}\nsensitivity_pct={}\nmin_sound_ms={}\nquiet_ms={}\nignore_list_version=2\nignore={}\nonly={}\n",
+            self.autoplay,self.diagnostics,self.close_to_tray,sensitivity_text(self.sensitivity),self.min_sound_ms,self.quiet_ms,list(&self.ignore),list(&self.only))
     }
     pub fn read(p: &Path) -> Self {
         fs::read_to_string(p)
@@ -157,12 +161,20 @@ mod tests {
         assert_eq!(POLL_MS, 50);
 
         let c = Config::default();
-        assert_eq!(c.sensitivity, 50);
-        assert_eq!(c.detection_peak(), 0.0005);
+        assert_eq!(c.sensitivity, 0);
+        assert!(!c.diagnostics);
+        assert_eq!(c.detection_peak(), 0.0);
         assert_eq!(c.min_sound_ms, 0);
-        assert_eq!(c.quiet_ms, 100);
+        assert_eq!(c.quiet_ms, 0);
         assert!(c.allows("frame-tools.exe") && c.allows("zen.exe"));
         assert_eq!(c, Config::from_text(include_str!("../settings.ini")));
+    }
+    #[test]
+    fn diagnostic_opt_in_persists_but_is_off_for_legacy_files() {
+        assert!(!Config::from_text("autoplay=true").diagnostics);
+        let c = Config::from_text("diagnostics=true");
+        assert!(c.diagnostics);
+        assert!(Config::from_text(&c.to_text()).diagnostics);
     }
     #[test]
     fn detector_settings_roundtrip_and_reject_invalid_values() {

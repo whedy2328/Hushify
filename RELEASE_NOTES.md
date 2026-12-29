@@ -8,7 +8,8 @@ Development build of the lightweight, native Windows Spotify auto-pause utility.
 - Efficient local Windows media control, EcoQoS and adjustable low-latency detection.
 - Four actual rapid pauses by the same app trigger an immediate exclusion prompt; the time window adapts to detection settings. The suspect app is ignored only while the prompt is pending; unrelated audio monitoring continues.
 - Topmost dark confirmation dialog with its own language selector; automatic Windows UI language selection and 14 interface translations.
-- Compact window with expandable advanced settings: sensitivity (0.05%), minimum sound (0 ms), quiet wait (100 ms), and app filters. Windows system sounds are always excluded; automatic pause is active while Hushify runs.
+- Compact window with expandable advanced settings: sensitivity (0%), minimum sound (0 ms), quiet wait (0 ms), and app filters. Windows system sounds are always excluded; automatic pause is active while Hushify runs.
+- Opt-in local diagnostic logging (off by default), with 20 ms target polling, detailed decision/meter events, bounded rotation and an Open log button for voluntary issue reports.
 - Close-to-tray toggle changes the X button between hiding the window and quitting.
 - Native light and dark themes follow Windows app settings; the native rounded language menu includes a separate system-language row in both windows.
 - A translated hint explains optional Spotify auto-start in Spotify’s own settings.

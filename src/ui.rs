@@ -1,4 +1,5 @@
 use crate::config::{list, names, parse_delay, parse_sensitivity, sensitivity_text, Config};
+use crate::diagnostics::LOG_NAME;
 use crate::i18n::{local_status, Lang, LANGS};
 use crate::repeat_guard::Notice;
 use crate::windows_audio::{self, executable_dir, Shared, State};
@@ -28,7 +29,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 const CLASS: PCWSTR = w!("HushifySettingsWindow");
@@ -70,7 +72,9 @@ const QUIET_L: i32 = 140;
 const SENSITIVITY: i32 = 145;
 const MIN_SOUND: i32 = 146;
 const QUIET: i32 = 147;
-const ADVANCED_IDS: [i32; 11] = [
+const DIAGNOSTICS: i32 = 148;
+const OPEN_LOG: i32 = 151;
+const ADVANCED_IDS: [i32; 13] = [
     DETECTION,
     SENSITIVITY_L,
     MIN_SOUND_L,
@@ -82,9 +86,11 @@ const ADVANCED_IDS: [i32; 11] = [
     IGNORE_L,
     IGNORE,
     ONLY_L,
+    DIAGNOSTICS,
+    OPEN_LOG,
 ];
 const COMPACT_HEIGHT: i32 = 417;
-const EXPANDED_HEIGHT: i32 = 717;
+const EXPANDED_HEIGHT: i32 = 759;
 const IGNORE_L: i32 = 143;
 const ONLY_L: i32 = 144;
 const TIMER: usize = 1;
@@ -323,6 +329,7 @@ struct Ui {
     advanced: Cell<bool>,
     autostart: Cell<bool>,
     autoplay: Cell<bool>,
+    diagnostics: Cell<bool>,
     theme: Theme,
     tooltip: RefCell<Option<Tooltip>>,
 }
@@ -456,6 +463,8 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         (SENSITIVITY_L, "Sensitivity (%)", "Чувствительность (%)"),
         (MIN_SOUND_L, "Minimum sound (ms)", "Мин. звук (мс)"),
         (QUIET_L, "Resume after quiet (ms)", "Ожидание (мс)"),
+        (DIAGNOSTICS, "Diagnostic log", "Журнал диагностики"),
+        (OPEN_LOG, "Open log", "Открыть журнал"),
         (
             IGNORE_L,
             "Ignore apps (comma-separated .exe names)",
@@ -559,6 +568,8 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     edit(hwnd, IGNORE, &list(&c.ignore), 36, 574, 400, 24, t.font);
     label(hwnd, ONLY_L, 27, 605, 416, 22, t.small);
     edit(hwnd, ONLY, &list(&c.only), 36, 630, 400, 24, t.font);
+    button(hwnd, DIAGNOSTICS, 27, 668, 274, 32, t.font);
+    button(hwnd, OPEN_LOG, 312, 668, 130, 32, t.font);
     button(hwnd, APPLY, 20, 366, 138, 39, t.font);
     button(hwnd, HIDE, 166, 366, 138, 39, t.font);
     button(hwnd, EXIT, 312, 366, 138, 39, t.font);
@@ -582,7 +593,7 @@ unsafe fn layout_advanced(hwnd: HWND, ui: &Ui, resize: bool) {
             let _ = ShowWindow(h, if expanded { SW_SHOW } else { SW_HIDE });
         }
     }
-    let y = if expanded { 668 } else { 366 };
+    let y = if expanded { 710 } else { 366 };
     for (id, x) in [(APPLY, 20), (HIDE, 166), (EXIT, 312)] {
         if let Some(h) = item(hwnd, id) {
             let _ = SetWindowPos(
@@ -712,6 +723,7 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
         round(dc, layout_rect(16, 515, 454, 660), card(), border(), 12);
         round(dc, layout_rect(27, 569, 443, 602), field(), border(), 7);
         round(dc, layout_rect(27, 625, 443, 658), field(), border(), 7);
+        round(dc, layout_rect(16, 665, 454, 703), card(), border(), 12);
     }
     let _ = EndPaint(hwnd, &ps);
 }
@@ -723,6 +735,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
         CLOSE_TO_TRAY => Some(ui.close_to_tray.get()),
         AUTOSTART => Some(ui.autostart.get()),
         AUTOPLAY => Some(ui.autoplay.get()),
+        DIAGNOSTICS => Some(ui.diagnostics.get()),
         _ => None,
     };
     let selected = match id {
@@ -904,10 +917,62 @@ unsafe fn toggle_close_to_tray(hwnd: HWND, ui: &Ui) {
         message(hwnd,lang.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
     }
 }
+unsafe fn toggle_diagnostics(hwnd: HWND, ui: &Ui) {
+    // Opt in/out immediately; other unsaved settings remain untouched.
+    let next = !ui.diagnostics.get();
+    let mut cfg = ui.state.lock().unwrap().config.clone();
+    cfg.diagnostics = next;
+    if cfg.save(&ui.dir.join("settings.ini")).is_ok() {
+        ui.diagnostics.set(next);
+        if let Ok(mut s) = ui.state.lock() {
+            s.config = cfg;
+            s.revision = s.revision.wrapping_add(1);
+        }
+        redraw(hwnd, DIAGNOSTICS);
+    } else {
+        let lang = ui.lang.get();
+        message(hwnd,lang.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
+    }
+}
+unsafe fn open_log(hwnd: HWND, ui: &Ui) {
+    let path = ui.dir.join(LOG_NAME);
+    let lang = ui.lang.get();
+    if !path.is_file() {
+        message(
+            hwnd,
+            lang.text(
+                "Enable diagnostic logging, reproduce the issue, then open the log.",
+                "Включите журнал диагностики, воспроизведите проблему, затем откройте журнал.",
+            ),
+            MB_OK | MB_ICONINFORMATION,
+        );
+        return;
+    }
+    let file = wide(&path.to_string_lossy());
+    let result = ShellExecuteW(
+        Some(hwnd),
+        w!("open"),
+        PCWSTR(file.as_ptr()),
+        PCWSTR::null(),
+        PCWSTR::null(),
+        SW_SHOWNORMAL,
+    );
+    if result.0 as isize <= 32 {
+        message(
+            hwnd,
+            lang.text(
+                "Could not open Hushify.log. The file is next to hushify.exe.",
+                "Не удалось открыть Hushify.log. Файл находится рядом с hushify.exe.",
+            ),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
 unsafe fn apply(hwnd: HWND, ui: &Ui) {
     let lang = ui.lang.get();
     let mut cfg = ui.state.lock().unwrap().config.clone();
     cfg.autoplay = ui.autoplay.get();
+    cfg.diagnostics = ui.diagnostics.get();
     cfg.close_to_tray = ui.close_to_tray.get();
     let Some(sensitivity) = parse_sensitivity(&read(hwnd, SENSITIVITY)) else {
         invalid_input(hwnd, ui, SENSITIVITY);
@@ -1445,6 +1510,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     }
                 }
                 CLOSE_TO_TRAY => toggle_close_to_tray(hwnd, ui),
+                DIAGNOSTICS => toggle_diagnostics(hwnd, ui),
+                OPEN_LOG => open_log(hwnd, ui),
                 ADVANCED => {
                     ui.advanced.set(!ui.advanced.get());
                     layout_advanced(hwnd, ui, true);
@@ -1632,6 +1699,7 @@ pub fn run() {
             advanced: Cell::new(false),
             autostart: Cell::new(startup_enabled()),
             autoplay: Cell::new(config.autoplay),
+            diagnostics: Cell::new(config.diagnostics),
             theme: Theme::new(),
             tooltip: RefCell::new(None),
         });
@@ -1726,9 +1794,11 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
     let tips:&[(&[i32],&str,&str)]=&[
         (&[CLOSE_TO_TRAY],"When enabled, X hides the window but keeps Hushify running. When disabled, X exits.","Если включено, крестик скрывает окно, но Hushify продолжает работать. Если выключено, крестик завершает программу."),
         (&[ADVANCED],"Show or hide detection timing and application filters.","Показать или скрыть параметры обнаружения и фильтры приложений."),
-        (&[SENSITIVITY,SENSITIVITY_L],"Minimum audio peak in percent. Smaller values detect quieter sound. Default: 0.05%.","Минимальный пик звука в процентах. Чем меньше, тем тише звук, на который реагирует программа. По умолчанию: 0,05%."),
+        (&[SENSITIVITY,SENSITIVITY_L],"Minimum audio peak in percent. Smaller values detect quieter sound. Default: 0%.","Минимальный пик звука в процентах. Чем меньше, тем тише звук, на который реагирует программа. По умолчанию: 0%."),
         (&[MIN_SOUND,MIN_SOUND_L],"How long competing audio must be present before pausing Spotify. Default: 0 ms.","Сколько времени должен звучать другой источник перед паузой Spotify. По умолчанию: 0 мс."),
-        (&[QUIET,QUIET_L],"How long it must be quiet before resuming the owned Spotify pause. Default: 100 ms.","Сколько должна длиться тишина перед возобновлением Spotify. По умолчанию: 100 мс."),
+        (&[QUIET,QUIET_L],"How long it must be quiet before resuming the owned Spotify pause. Default: 0 ms.","Сколько должна длиться тишина перед возобновлением Spotify. По умолчанию: 0 мс."),
+        (&[DIAGNOSTICS],"Enable detailed local diagnostics with a 20 ms target polling interval. Review the log before sharing it.","Включает локальную подробную диагностику с целевым опросом 20 мс. Проверьте журнал перед отправкой."),
+        (&[OPEN_LOG],"Open Hushify.log to review it or attach it to a GitHub issue.","Открывает Hushify.log для просмотра или прикрепления к Issue на GitHub."),
         (&[AUTOSTART],"Starts Hushify hidden when Windows starts.","Запускает Hushify в трее при входе в Windows."),
         (&[AUTOPLAY,AUTOPLAY_HINT],"Waits for the already running Spotify app and resumes its playback on Hushify launch.","При запуске Hushify дожидается уже запущенного Spotify и продолжает воспроизведение."),
         (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Separate executable names with commas.","Эти приложения не прерывают Spotify. Разделяйте имена EXE запятыми."),

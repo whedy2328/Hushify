@@ -22,7 +22,9 @@ Symbol und Übersetzungen sind in die EXE eingebettet. Einstellungsdateien werde
 - **Beenden:** Über Fenster oder Infobereich beenden. Ist „Beim Schließen in den Infobereich“ aktiv, blendet X das Fenster aus, sonst beendet X Hushify.
 - **Design:** Oberfläche und Sprachmenü folgen automatisch dem hellen oder dunklen Windows-App-Modus.
 
-Unter erweiterten Einstellungen sind Empfindlichkeit, Mindesttondauer, Wartezeit nach Stille und App-Filter einstellbar. Standard: 0,05 % Schwelle, 0 ms Mindestton, 100 ms Stille; 50 ms Abtastung. Die Reaktionszeit hängt von Windows und Spotify ab. EcoQoS und niedrige Priorität; `hushify.exe --normal-priority` zur Latenzdiagnose. Lokales Desktop-Spotify mit Windows-Mediensitzung erforderlich. Web-Spotify und entferntes Spotify Connect werden nicht unterstützt. Ton wird weder aufgenommen, übertragen noch verändert.
+Unter erweiterten Einstellungen sind Empfindlichkeit, Mindesttondauer, Wartezeit nach Stille und App-Filter einstellbar. Standard: 0 % Schwelle, 0 ms Mindestton, 0 ms Stille; 50 ms Abtastung. Die Reaktionszeit hängt von Windows und Spotify ab. EcoQoS und niedrige Priorität; `hushify.exe --normal-priority` zur Latenzdiagnose. Lokales Desktop-Spotify mit Windows-Mediensitzung erforderlich. Web-Spotify und entferntes Spotify Connect werden nicht unterstützt. Ton wird weder aufgenommen, übertragen noch verändert.
+
+Das Diagnoseprotokoll ist standardmäßig deaktiviert. Aktiviere es in den erweiterten Einstellungen, um EXE-Namen, Einstellungen, Audiopegel und Medienereignisse im Zielintervall von 20 ms lokal zu erfassen. Zwei Dateien mit je maximal 8 MiB: Hushify.log und Hushify.previous.log. Vor dem freiwilligen Anhängen an ein Issue bitte prüfen. Audio, Titel, URLs und vollständige Pfade werden nicht aufgezeichnet.
 
 ## Kompilieren
 

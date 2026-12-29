@@ -22,9 +22,11 @@ The EXE is self-contained; the icon and translations are embedded. Settings file
 - **Quit:** Use Exit in the window or tray. With Close to tray enabled, X hides the window; otherwise X exits Hushify.
 - **Theme:** the interface and language menu automatically follow the Windows app light/dark setting.
 
-Open Advanced settings to adjust sensitivity, minimum sound duration, quiet wait, and application filters. Defaults: 0.05% peak, 0 ms minimum sound, 100 ms quiet; samples every 50 ms. Actual response time depends on Windows/Spotify. Hushify requests EcoQoS and low CPU priority; use `hushify.exe --normal-priority` to troubleshoot latency under CPU contention.
+Open Advanced settings to adjust sensitivity, minimum sound duration, quiet wait, and application filters. Defaults: 0% peak, 0 ms minimum sound, 0 ms quiet; samples every 50 ms. Actual response time depends on Windows/Spotify. Hushify requests EcoQoS and low CPU priority; use `hushify.exe --normal-priority` to troubleshoot latency under CPU contention.
 
 Spotify desktop and Windows audio/media sessions must be available locally. Web Spotify and remote Spotify Connect are not supported. No audio is recorded, uploaded, or modified.
+
+Diagnostic logging is off by default. Enable it in Advanced settings to capture local executable names, settings, audio peak measurements and media-control events at a target 20 ms interval. Logs are limited to two 8 MiB files, Hushify.log and Hushify.previous.log; use Open log, review the contents, and attach them voluntarily to an issue. No audio, track titles, URLs or full paths are recorded.
 
 ## Build
 

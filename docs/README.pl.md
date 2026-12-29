@@ -22,7 +22,9 @@ Ikona i tłumaczenia są wbudowane w EXE. Pliki ustawień powstają podczas zapi
 - **Zakończ:** Zakończ przez okno lub zasobnik. Jeśli zamykanie do zasobnika jest włączone, X ukrywa okno; w przeciwnym razie kończy Hushify.
 - **Motyw:** interfejs i menu języka automatycznie dostosowują się do jasnego lub ciemnego trybu aplikacji Windows.
 
-W ustawieniach zaawansowanych ustaw czułość, minimalny czas dźwięku, oczekiwanie na ciszę i filtry. Domyślne: 0,05%, dźwięk 0 ms, cisza 100 ms; próbkowanie co 50 ms. Czas reakcji zależy od Windows i Spotify. EcoQoS i niski priorytet; `hushify.exe --normal-priority` do diagnozy opóźnienia. Wymagany lokalny Spotify desktop z sesją multimedialną Windows. Spotify web i zdalny Spotify Connect nie są obsługiwane. Dźwięk nie jest nagrywany, przesyłany ani modyfikowany.
+W ustawieniach zaawansowanych ustaw czułość, minimalny czas dźwięku, oczekiwanie na ciszę i filtry. Domyślne: 0%, dźwięk 0 ms, cisza 0 ms; próbkowanie co 50 ms. Czas reakcji zależy od Windows i Spotify. EcoQoS i niski priorytet; `hushify.exe --normal-priority` do diagnozy opóźnienia. Wymagany lokalny Spotify desktop z sesją multimedialną Windows. Spotify web i zdalny Spotify Connect nie są obsługiwane. Dźwięk nie jest nagrywany, przesyłany ani modyfikowany.
+
+Dziennik diagnostyczny jest domyślnie wyłączony. Włącz go w ustawieniach zaawansowanych, aby lokalnie rejestrować nazwy EXE, ustawienia, szczyty audio i zdarzenia multimedialne z docelowym interwałem 20 ms. Dwa pliki do 8 MiB: Hushify.log i Hushify.previous.log. Przejrzyj dziennik przed dobrowolnym dołączeniem do zgłoszenia. Dźwięk, tytuły, adresy URL i pełne ścieżki nie są zapisywane.
 
 ## Budowanie
 
