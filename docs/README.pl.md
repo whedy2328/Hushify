@@ -18,6 +18,7 @@ Rozpakuj do zapisywalnego folderu i uruchom `hushify.exe`. Przed aktualizacją z
 - **Częste przerwy:** trzy pauzy z powodu jednej aplikacji w sekundę wyświetlają dialog na wierzchu. Ty decydujesz o wykluczeniu.
 - **Język:** przy pierwszym uruchomieniu wykrywa język Windows, z angielskim jako rezerwą. Oba okna oferują 14 języków i zapisują wybór.
 - **Zakończ:** przez okno lub zasobnik; ukrycie okna nie przerywa monitorowania.
+- **Motyw:** interfejs i menu języka automatycznie dostosowują się do jasnego lub ciemnego trybu aplikacji Windows.
 
 Stały próg 0,01%, próbkowanie co 50 ms, bez dodatkowych opóźnień. Czas reakcji zależy od Windows i Spotify. EcoQoS i niski priorytet; `hushify.exe --normal-priority` do diagnozy opóźnienia. Wymagany lokalny Spotify desktop z sesją multimedialną Windows. Spotify web i zdalny Spotify Connect nie są obsługiwane. Dźwięk nie jest nagrywany, przesyłany ani modyfikowany.
 

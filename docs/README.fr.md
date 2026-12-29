@@ -18,6 +18,7 @@ Décompressez l'archive dans un dossier accessible en écriture et lancez `hushi
 - **Interruptions fréquentes :** trois pauses de la même app en une seconde affichent un dialogue au premier plan. Vous choisissez de l'exclure ou non.
 - **Langues :** détection de la langue Windows au premier lancement, anglais en secours. Les deux fenêtres proposent 14 langues et mémorisent le choix.
 - **Quitter :** depuis la fenêtre ou la zone de notification. Masquer laisse la surveillance active.
+- **Thème :** l’interface et le menu des langues suivent automatiquement le mode clair ou sombre des applications Windows.
 
 Seuil fixe de 0,01 %, échantillonnage de 50 ms sans délai supplémentaire. La réactivité dépend de Windows et Spotify. EcoQoS et priorité basse; `hushify.exe --normal-priority` pour diagnostiquer la latence. Spotify de bureau local et une session multimédia Windows sont requis. Spotify web et Connect distant ne sont pas pris en charge. Le son n'est ni enregistré, ni transmis, ni modifié.
 

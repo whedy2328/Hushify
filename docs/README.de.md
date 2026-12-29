@@ -18,6 +18,7 @@ Entpacke das Archiv in einen beschreibbaren Ordner und starte `hushify.exe`. Bee
 - **Häufige Unterbrechungen:** Drei Pausen derselben App in einer Sekunde öffnen einen Dialog im Vordergrund. Du entscheidest über das Ausschließen.
 - **Sprache:** Beim ersten Start wird die Windows-Sprache gewählt, sonst Englisch als Ersatz. Beide Fenster bieten 14 Sprachen und speichern die Auswahl.
 - **Beenden:** über Fenster oder Infobereich; Schließen des Fensters lässt die Überwachung weiterlaufen.
+- **Design:** Oberfläche und Sprachmenü folgen automatisch dem hellen oder dunklen Windows-App-Modus.
 
 Fester Schwellenwert 0,01 %, Abtastung alle 50 ms ohne zusätzliche Verzögerungen. Die Reaktionszeit hängt von Windows und Spotify ab. EcoQoS und niedrige Priorität; `hushify.exe --normal-priority` zur Latenzdiagnose. Lokales Desktop-Spotify mit Windows-Mediensitzung erforderlich. Web-Spotify und entferntes Spotify Connect werden nicht unterstützt. Ton wird weder aufgenommen, übertragen noch verändert.
 

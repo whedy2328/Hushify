@@ -18,6 +18,7 @@ Extract the archive into a writable folder and run `hushify.exe`. To update, exi
 - **Frequent interruptions:** three pauses of the same app within one second open a topmost confirmation dialog; choose whether to add the app to exclusions. No automatic exclusions.
 - **Language:** detected from the Windows interface language at first launch, with English fallback. The language menu in both windows supports 14 languages; manual choices are saved.
 - **Quit:** use Exit in the window or tray. Closing the window keeps the monitor running.
+- **Theme:** the interface and language menu automatically follow the Windows app light/dark setting.
 
 Detection is fixed at 0.01% audio peak with 50 ms sampling and no extra attack or release wait. Actual response time depends on Windows/Spotify. Hushify requests EcoQoS and low CPU priority; use `hushify.exe --normal-priority` to troubleshoot latency under CPU contention.
 

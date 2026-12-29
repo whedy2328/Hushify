@@ -53,6 +53,7 @@ const PROMPT_APP: i32 = 302;
 const PROMPT_COUNT: i32 = 303;
 const PROMPT_QUESTION: i32 = 304;
 const AUTOPLAY: i32 = 121;
+const AUTOPLAY_HINT: i32 = 123;
 const STATUS_DETAIL: i32 = 122;
 const HEADER: i32 = 130;
 const TAG: i32 = 131;
@@ -67,15 +68,77 @@ fn wide(s: &str) -> Vec<u16> {
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
 }
-const BG: COLORREF = rgb(30, 30, 30);
-const CARD: COLORREF = rgb(42, 42, 42);
-const BORDER: COLORREF = rgb(61, 61, 61);
-const FIELD: COLORREF = rgb(35, 35, 35);
-const FG: COLORREF = rgb(245, 245, 245);
-const SUB: COLORREF = rgb(175, 181, 178);
-const GREEN: COLORREF = rgb(111, 227, 169);
-const DEEP: COLORREF = rgb(16, 45, 33);
-const AMBER: COLORREF = rgb(255, 201, 109);
+thread_local! { static LIGHT: Cell<bool> = const { Cell::new(false) }; }
+fn light() -> bool {
+    LIGHT.get()
+}
+fn palette(dark: COLORREF, day: COLORREF) -> COLORREF {
+    if light() {
+        day
+    } else {
+        dark
+    }
+}
+fn bg() -> COLORREF {
+    palette(rgb(30, 30, 30), rgb(243, 245, 244))
+}
+fn card() -> COLORREF {
+    palette(rgb(42, 42, 42), rgb(255, 255, 255))
+}
+fn border() -> COLORREF {
+    palette(rgb(61, 61, 61), rgb(209, 216, 212))
+}
+fn field() -> COLORREF {
+    palette(rgb(35, 35, 35), rgb(247, 249, 248))
+}
+fn fg() -> COLORREF {
+    palette(rgb(245, 245, 245), rgb(25, 34, 29))
+}
+fn sub() -> COLORREF {
+    palette(rgb(175, 181, 178), rgb(83, 96, 88))
+}
+fn green() -> COLORREF {
+    palette(rgb(111, 227, 169), rgb(24, 128, 79))
+}
+fn deep() -> COLORREF {
+    palette(rgb(16, 45, 33), rgb(255, 255, 255))
+}
+fn amber() -> COLORREF {
+    palette(rgb(255, 201, 109), rgb(153, 89, 10))
+}
+fn hover() -> COLORREF {
+    palette(rgb(37, 66, 50), rgb(225, 242, 232))
+}
+unsafe fn system_light() -> bool {
+    let mut value = 0u32;
+    let mut bytes = 4u32;
+    RegGetValueW(
+        HKEY_CURRENT_USER,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("AppsUseLightTheme"),
+        RRF_RT_REG_DWORD,
+        None,
+        Some((&mut value as *mut u32).cast()),
+        Some(&mut bytes),
+    ) == ERROR_SUCCESS
+        && value != 0
+}
+unsafe fn update_window_theme(hwnd: HWND) {
+    LIGHT.set(system_light());
+    let dark = i32::from(!light());
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        (&dark as *const i32).cast(),
+        std::mem::size_of_val(&dark) as u32,
+    );
+    let _ = RedrawWindow(
+        Some(hwnd),
+        None,
+        None,
+        RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+    );
+}
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("Hushify");
 
@@ -138,9 +201,9 @@ unsafe fn set_startup(on: bool) -> bool {
 }
 
 struct Theme {
-    bg: HBRUSH,
-    card: HBRUSH,
-    field: HBRUSH,
+    bg: [HBRUSH; 2],
+    card: [HBRUSH; 2],
+    field: [HBRUSH; 2],
     font: HFONT,
     title: HFONT,
     section: HFONT,
@@ -165,11 +228,29 @@ unsafe fn font(size: i32, weight: i32) -> HFONT {
     )
 }
 impl Theme {
+    fn bg(&self) -> HBRUSH {
+        self.bg[usize::from(light())]
+    }
+    fn card(&self) -> HBRUSH {
+        self.card[usize::from(light())]
+    }
+    fn field(&self) -> HBRUSH {
+        self.field[usize::from(light())]
+    }
     unsafe fn new() -> Self {
         Self {
-            bg: CreateSolidBrush(BG),
-            card: CreateSolidBrush(CARD),
-            field: CreateSolidBrush(FIELD),
+            bg: [
+                CreateSolidBrush(rgb(30, 30, 30)),
+                CreateSolidBrush(rgb(243, 245, 244)),
+            ],
+            card: [
+                CreateSolidBrush(rgb(42, 42, 42)),
+                CreateSolidBrush(rgb(255, 255, 255)),
+            ],
+            field: [
+                CreateSolidBrush(rgb(35, 35, 35)),
+                CreateSolidBrush(rgb(247, 249, 248)),
+            ],
             font: font(15, 400),
             title: font(29, 600),
             section: font(17, 600),
@@ -181,9 +262,12 @@ impl Drop for Theme {
     fn drop(&mut self) {
         unsafe {
             for h in [
-                self.bg.0,
-                self.card.0,
-                self.field.0,
+                self.bg[0].0,
+                self.bg[1].0,
+                self.card[0].0,
+                self.card[1].0,
+                self.field[0].0,
+                self.field[1].0,
                 self.font.0,
                 self.title.0,
                 self.section.0,
@@ -332,6 +416,11 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             "Play Spotify on next launch",
             "Запуск музыки при старте",
         ),
+        (
+            AUTOPLAY_HINT,
+            "Optional: enable auto-start in Spotify’s own settings.",
+            "При желании включите автозапуск в настройках Spotify.",
+        ),
         (FILTERS, "App filters", "Фильтры приложений"),
         (SYS, "Ignore Windows sounds", "Игнорировать звуки Windows"),
         (
@@ -395,15 +484,16 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     button(hwnd, ENABLE, 27, 166, 416, 34, t.font);
     button(hwnd, AUTOSTART, 27, 200, 416, 34, t.font);
     button(hwnd, AUTOPLAY, 27, 234, 416, 34, t.font);
-    label(hwnd, FILTERS, 27, 286, 416, 24, t.section);
-    button(hwnd, SYS, 27, 312, 416, 33, t.font);
-    label(hwnd, IGNORE_L, 27, 350, 416, 22, t.small);
-    edit(hwnd, IGNORE, &list(&c.ignore), 36, 375, 400, 24, t.font);
-    label(hwnd, ONLY_L, 27, 406, 416, 22, t.small);
-    edit(hwnd, ONLY, &list(&c.only), 36, 431, 400, 24, t.font);
-    button(hwnd, APPLY, 20, 474, 138, 39, t.font);
-    button(hwnd, HIDE, 166, 474, 138, 39, t.font);
-    button(hwnd, EXIT, 312, 474, 138, 39, t.font);
+    label(hwnd, AUTOPLAY_HINT, 35, 269, 404, 37, t.small);
+    label(hwnd, FILTERS, 27, 320, 416, 24, t.section);
+    button(hwnd, SYS, 27, 346, 416, 33, t.font);
+    label(hwnd, IGNORE_L, 27, 384, 416, 22, t.small);
+    edit(hwnd, IGNORE, &list(&c.ignore), 36, 409, 400, 24, t.font);
+    label(hwnd, ONLY_L, 27, 440, 416, 22, t.small);
+    edit(hwnd, ONLY, &list(&c.only), 36, 465, 400, 24, t.font);
+    button(hwnd, APPLY, 20, 508, 138, 39, t.font);
+    button(hwnd, HIDE, 166, 508, 138, 39, t.font);
+    button(hwnd, EXIT, 312, 508, 138, 39, t.font);
     translate(hwnd, ui);
     install_tooltips(hwnd, ui);
 }
@@ -437,22 +527,22 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
     let dc = BeginPaint(hwnd, &mut ps);
     let mut client = RECT::default();
     let _ = GetClientRect(hwnd, &mut client);
-    FillRect(dc, &client, ui.theme.bg);
-    round(dc, layout_rect(16, 66, 454, 127), CARD, BORDER, 12);
+    FillRect(dc, &client, ui.theme.bg());
+    round(dc, layout_rect(16, 66, 454, 127), card(), border(), 12);
     smooth_pill(
         dc,
         layout_rect(23, 76, 31, 117),
         if ui.last_notice.get().is_some() {
-            AMBER
+            amber()
         } else {
-            GREEN
+            green()
         },
-        CARD,
+        card(),
     );
-    round(dc, layout_rect(16, 134, 454, 276), CARD, BORDER, 12);
-    round(dc, layout_rect(16, 280, 454, 462), CARD, BORDER, 12);
-    round(dc, layout_rect(27, 370, 443, 403), FIELD, BORDER, 7);
-    round(dc, layout_rect(27, 426, 443, 459), FIELD, BORDER, 7);
+    round(dc, layout_rect(16, 134, 454, 310), card(), border(), 12);
+    round(dc, layout_rect(16, 314, 454, 496), card(), border(), 12);
+    round(dc, layout_rect(27, 404, 443, 437), field(), border(), 7);
+    round(dc, layout_rect(27, 460, 443, 493), field(), border(), 7);
     let _ = EndPaint(hwnd, &ps);
 }
 unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
@@ -478,7 +568,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
     let old = SelectObject(dc, HGDIOBJ(ui.theme.font.0));
     SetBkMode(dc, TRANSPARENT);
     if let Some(on) = toggled {
-        FillRect(dc, &r, ui.theme.card);
+        FillRect(dc, &r, ui.theme.card());
         let right = r.right - 9;
         let cy = (r.top + r.bottom) / 2;
         smooth_switch(dc, right - 43, cy - 11, on, focus);
@@ -486,12 +576,12 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             round(
                 dc,
                 rect(r.left + 1, r.top + 2, r.right - 53, r.bottom - 2),
-                CARD,
-                GREEN,
+                card(),
+                green(),
                 7,
             );
         }
-        SetTextColor(dc, FG);
+        SetTextColor(dc, fg());
         let mut tx = rect(r.left + 8, r.top, r.right - 62, r.bottom);
         DrawTextW(
             dc,
@@ -502,33 +592,33 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
     } else {
         let bg = if id == APPLY || id == ACCEPT_NOTICE {
             if pushed {
-                rgb(87, 190, 143)
+                palette(rgb(87, 190, 143), rgb(15, 100, 61))
             } else {
-                GREEN
+                green()
             }
         } else if selected {
-            DEEP
+            hover()
         } else if pushed {
-            FIELD
+            field()
         } else {
-            CARD
+            card()
         };
-        let line = if selected || focus { GREEN } else { BORDER };
+        let line = if selected || focus { green() } else { border() };
         let surrounding = if matches!(id, LANG_PICK | APPLY | HIDE | EXIT) {
-            ui.theme.bg
+            ui.theme.bg()
         } else {
-            ui.theme.card
+            ui.theme.card()
         };
         FillRect(dc, &r, surrounding);
         round(dc, r, bg, line, 8);
         SetTextColor(
             dc,
             if id == APPLY || id == ACCEPT_NOTICE {
-                DEEP
+                deep()
             } else if selected {
-                GREEN
+                green()
             } else {
-                FG
+                fg()
             },
         );
         let mut tx = rect(r.left + 7, r.top, r.right - 7, r.bottom);
@@ -659,28 +749,105 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
 fn system_lang() -> Lang {
     unsafe { Lang::from_windows(GetUserDefaultUILanguage()) }
 }
+fn language_name(ui: &Ui, id: usize) -> Option<&'static str> {
+    if id == LANG_AUTO {
+        Some(ui.lang.get().text("System language", "Язык системы"))
+    } else {
+        LANGS
+            .get(id.checked_sub(LANG_BASE)?)
+            .map(|l| l.native_name())
+    }
+}
+fn measure_language_menu(m: &mut MEASUREITEMSTRUCT) -> bool {
+    if m.CtlType != ODT_MENU || !(LANG_AUTO..LANG_BASE + LANGS.len()).contains(&(m.itemID as usize))
+    {
+        return false;
+    }
+    m.itemWidth = 205;
+    m.itemHeight = 27;
+    true
+}
+unsafe fn draw_language_menu(ui: &Ui, d: &DRAWITEMSTRUCT) -> bool {
+    if d.CtlType != ODT_MENU {
+        return false;
+    }
+    let id = d.itemID as usize;
+    let Some(name) = language_name(ui, id) else {
+        return false;
+    };
+    let dc = d.hDC;
+    let r = d.rcItem;
+    let selected = if id == LANG_AUTO {
+        ui.automatic_lang.get()
+    } else {
+        !ui.automatic_lang.get() && LANGS.get(id - LANG_BASE) == Some(&ui.lang.get())
+    };
+    let hover_row = (d.itemState.0 & ODS_SELECTED.0) != 0;
+    FillRect(dc, &r, ui.theme.card());
+    if hover_row || selected {
+        round(
+            dc,
+            rect(r.left + 3, r.top + 1, r.right - 3, r.bottom - 1),
+            hover(),
+            if selected { green() } else { hover() },
+            7,
+        );
+    }
+    let old = SelectObject(dc, HGDIOBJ(ui.theme.font.0));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, if selected { green() } else { fg() });
+    if selected {
+        let mut check = wide("✓");
+        let mut rc = rect(r.left + 8, r.top, r.left + 30, r.bottom);
+        DrawTextW(
+            dc,
+            &mut check,
+            &mut rc,
+            DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX,
+        );
+    }
+    let mut label = wide(name);
+    let mut rc = rect(r.left + 33, r.top, r.right - 9, r.bottom);
+    DrawTextW(
+        dc,
+        &mut label,
+        &mut rc,
+        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+    SelectObject(dc, old);
+    true
+}
 unsafe fn choose_language(hwnd: HWND, ui: &Ui) -> Option<(Lang, bool)> {
     let menu = CreatePopupMenu().ok()?;
-    let auto = wide(ui.lang.get().text("System language", "Язык системы"));
-    let _ = AppendMenuW(
-        menu,
-        if ui.automatic_lang.get() {
-            MF_STRING | MF_CHECKED
+    let info = MENUINFO {
+        cbSize: std::mem::size_of::<MENUINFO>() as u32,
+        fMask: MIM_BACKGROUND | MIM_STYLE,
+        dwStyle: MNS_NOCHECK,
+        hbrBack: ui.theme.card(),
+        ..Default::default()
+    };
+    let _ = SetMenuInfo(menu, &info);
+    for id in LANG_AUTO..LANG_BASE + LANGS.len() {
+        let mut name = wide(language_name(ui, id).unwrap_or(""));
+        let selected = if id == LANG_AUTO {
+            ui.automatic_lang.get()
         } else {
-            MF_STRING
-        },
-        LANG_AUTO,
-        PCWSTR(auto.as_ptr()),
-    );
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    for (i, l) in LANGS.iter().enumerate() {
-        let name = wide(l.native_name());
-        let flags = if !ui.automatic_lang.get() && ui.lang.get() == *l {
-            MF_STRING | MF_CHECKED
-        } else {
-            MF_STRING
+            !ui.automatic_lang.get() && LANGS.get(id - LANG_BASE) == Some(&ui.lang.get())
         };
-        let _ = AppendMenuW(menu, flags, LANG_BASE + i, PCWSTR(name.as_ptr()));
+        let mi = MENUITEMINFOW {
+            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_ID | MIIM_FTYPE | MIIM_STRING | MIIM_STATE,
+            fType: MFT_OWNERDRAW,
+            fState: if selected { MFS_CHECKED } else { MFS_UNCHECKED },
+            wID: id as u32,
+            dwTypeData: PWSTR(name.as_mut_ptr()),
+            cch: (name.len() - 1) as u32,
+            ..Default::default()
+        };
+        if InsertMenuItemW(menu, (id - LANG_AUTO) as u32, true, &mi).is_err() {
+            let _ = DestroyMenu(menu);
+            return None;
+        }
     }
     let mut r = RECT::default();
     if let Some(h) = item(hwnd, LANG_PICK) {
@@ -689,8 +856,8 @@ unsafe fn choose_language(hwnd: HWND, ui: &Ui) -> Option<(Lang, bool)> {
     let _ = SetForegroundWindow(hwnd);
     let id = TrackPopupMenu(
         menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        r.left,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN,
+        r.right,
         r.bottom,
         None,
         hwnd,
@@ -700,7 +867,7 @@ unsafe fn choose_language(hwnd: HWND, ui: &Ui) -> Option<(Lang, bool)> {
     let _ = DestroyMenu(menu);
     if id == LANG_AUTO {
         Some((system_lang(), true))
-    } else if id >= LANG_BASE && id < LANG_BASE + LANGS.len() {
+    } else if (LANG_BASE..LANG_BASE + LANGS.len()).contains(&id) {
         Some((LANGS[id - LANG_BASE], false))
     } else {
         None
@@ -744,6 +911,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return LRESULT(0);
     }
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            update_window_theme(hwnd);
+            install_tooltips(hwnd, ui);
+            LRESULT(0)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             paint(hwnd, ui);
@@ -753,32 +925,42 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let dc = HDC(wp.0 as *mut _);
             let h = HWND(lp.0 as *mut _);
             let id = GetDlgCtrlID(h);
-            let field = msg == WM_CTLCOLOREDIT;
+            let is_field = msg == WM_CTLCOLOREDIT;
             let root = matches!(id, HEADER | TAG);
-            let (bk, brush) = if field {
-                (FIELD, ui.theme.field)
+            let (bk, brush) = if is_field {
+                (field(), ui.theme.field())
             } else if root {
-                (BG, ui.theme.bg)
+                (bg(), ui.theme.bg())
             } else {
-                (CARD, ui.theme.card)
+                (card(), ui.theme.card())
             };
             let fg = if id == STATUS && ui.last_notice.get().is_some() {
-                AMBER
-            } else if matches!(id, TAG | STATUS_DETAIL | IGNORE_L | ONLY_L) {
-                SUB
+                amber()
+            } else if matches!(id, TAG | STATUS_DETAIL | IGNORE_L | ONLY_L | AUTOPLAY_HINT) {
+                sub()
             } else {
-                FG
+                fg()
             };
             SetTextColor(dc, fg);
             SetBkColor(dc, bk);
-            if !field {
+            if !is_field {
                 SetBkMode(dc, TRANSPARENT);
             }
             LRESULT(brush.0 as isize)
         }
+        WM_MEASUREITEM => {
+            if lp.0 != 0 && measure_language_menu(&mut *(lp.0 as *mut MEASUREITEMSTRUCT)) {
+                LRESULT(1)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
         WM_DRAWITEM => {
             if lp.0 != 0 {
-                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
+                let d = &*(lp.0 as *const DRAWITEMSTRUCT);
+                if !draw_language_menu(ui, d) {
+                    draw_button(ui, d);
+                }
             }
             LRESULT(1)
         }
@@ -947,7 +1129,7 @@ pub fn run() {
             return;
         }
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut frame = rect(0, 0, 470, layout_y(524));
+        let mut frame = rect(0, 0, 470, layout_y(558));
         let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE(0));
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -966,7 +1148,8 @@ pub fn run() {
             let _ = CloseHandle(event);
             return;
         };
-        let dark = 1i32;
+        LIGHT.set(system_light());
+        let dark = i32::from(!light());
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -1060,8 +1243,18 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
         return;
     };
     let _ = SetWindowTheme(tip, w!(""), w!(""));
-    SendMessageW(tip, TTM_SETTIPBKCOLOR, Some(WPARAM(CARD.0 as usize)), None);
-    SendMessageW(tip, TTM_SETTIPTEXTCOLOR, Some(WPARAM(FG.0 as usize)), None);
+    SendMessageW(
+        tip,
+        TTM_SETTIPBKCOLOR,
+        Some(WPARAM(card().0 as usize)),
+        None,
+    );
+    SendMessageW(
+        tip,
+        TTM_SETTIPTEXTCOLOR,
+        Some(WPARAM(fg().0 as usize)),
+        None,
+    );
     SendMessageW(
         tip,
         WM_SETFONT,
@@ -1085,7 +1278,7 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
     let tips:&[(&[i32],&str,&str)]=&[
         (&[ENABLE],"Pauses Spotify while another allowed app plays audio; resumes only its own pause.","Ставит Spotify на паузу при звуке другого разрешённого приложения и продолжает только собственную паузу."),
         (&[AUTOSTART],"Starts Hushify hidden when Windows starts.","Запускает Hushify в трее при входе в Windows."),
-        (&[AUTOPLAY],"Waits for the already running Spotify app and resumes its playback on Hushify launch.","При запуске Hushify дожидается уже запущенного Spotify и продолжает воспроизведение."),
+        (&[AUTOPLAY,AUTOPLAY_HINT],"Waits for the already running Spotify app and resumes its playback on Hushify launch.","При запуске Hushify дожидается уже запущенного Spotify и продолжает воспроизведение."),
         (&[SYS],"Ignores Windows system-sound sessions.","Игнорирует системные аудиосессии Windows."),
         (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Separate executable names with commas.","Эти приложения не прерывают Spotify. Разделяйте имена EXE запятыми."),
         (&[ONLY,ONLY_L],"Only listed executables can interrupt Spotify. Empty allows all except exclusions.","Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
@@ -1133,13 +1326,13 @@ unsafe fn smooth_switch(dc: HDC, left: i32, top: i32, on: bool, focus: bool) {
     const H: usize = 22;
     const N: usize = 4;
     let mut pixels = [0u32; W * H];
-    let track = if on { GREEN } else { FIELD };
+    let track = if on { green() } else { field() };
     let outline = if on || focus {
-        GREEN
+        green()
     } else {
         rgb(135, 143, 139)
     };
-    let knob = if on { DEEP } else { SUB };
+    let knob = if on { deep() } else { sub() };
     let center = if on { 31.5 } else { 11.5 };
     for y in 0..H {
         for x in 0..W {
@@ -1160,7 +1353,7 @@ unsafe fn smooth_switch(dc: HDC, left: i32, top: i32, on: bool, focus: bool) {
                     } else if dist <= 11.0 * 11.0 {
                         outline
                     } else {
-                        CARD
+                        card()
                     };
                     let c = color.0;
                     sum[0] += c & 255;
@@ -1493,15 +1686,19 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     let p = &*ptr;
     let ui = &*p.ui;
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            update_window_theme(hwnd);
+            LRESULT(0)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
-            FillRect(dc, &client, ui.theme.bg);
-            round(dc, layout_rect(16, 60, 414, 264), CARD, BORDER, 12);
-            smooth_pill(dc, layout_rect(23, 72, 30, 96), AMBER, CARD);
+            FillRect(dc, &client, ui.theme.bg());
+            round(dc, layout_rect(16, 60, 414, 264), card(), border(), 12);
+            smooth_pill(dc, layout_rect(23, 72, 30, 96), amber(), card());
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
@@ -1513,20 +1710,34 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             SetTextColor(
                 dc,
                 if id == PROMPT_TITLE {
-                    AMBER
+                    amber()
                 } else if id == PROMPT_COUNT {
-                    SUB
+                    sub()
                 } else {
-                    FG
+                    fg()
                 },
             );
-            SetBkColor(dc, if root { BG } else { CARD });
+            SetBkColor(dc, if root { bg() } else { card() });
             SetBkMode(dc, TRANSPARENT);
-            LRESULT(if root { ui.theme.bg.0 } else { ui.theme.card.0 } as isize)
+            LRESULT(if root {
+                ui.theme.bg().0
+            } else {
+                ui.theme.card().0
+            } as isize)
+        }
+        WM_MEASUREITEM => {
+            if lp.0 != 0 && measure_language_menu(&mut *(lp.0 as *mut MEASUREITEMSTRUCT)) {
+                LRESULT(1)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
         }
         WM_DRAWITEM => {
             if lp.0 != 0 {
-                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
+                let d = &*(lp.0 as *const DRAWITEMSTRUCT);
+                if !draw_language_menu(ui, d) {
+                    draw_button(ui, d);
+                }
             }
             LRESULT(1)
         }
@@ -1599,7 +1810,8 @@ unsafe fn custom_prompt(owner: HWND, ui: &Ui, notice: &Notice) -> Option<bool> {
         None,
     )
     .ok()?;
-    let dark = 1i32;
+    LIGHT.set(system_light());
+    let dark = i32::from(!light());
     let corner = DWMWCP_ROUND;
     let _ = DwmSetWindowAttribute(
         hwnd,

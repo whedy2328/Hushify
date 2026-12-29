@@ -18,6 +18,7 @@ Estrai l'archivio in una cartella scrivibile e avvia `hushify.exe`. Per aggiorna
 - **Interruzioni frequenti:** tre pause della stessa app in un secondo aprono un dialogo in primo piano. Decidi tu se escluderla.
 - **Lingua:** al primo avvio viene rilevata la lingua Windows, con inglese come riserva. Entrambe le finestre offrono 14 lingue e salvano la scelta.
 - **Esci:** dalla finestra o dal tray; nascondendo la finestra il monitoraggio continua.
+- **Tema:** l'interfaccia e il menu della lingua seguono automaticamente la modalità chiara o scura delle app di Windows.
 
 Soglia fissa 0,01%, campionamento ogni 50 ms senza attese extra. La risposta dipende da Windows e Spotify. EcoQoS e priorità bassa; `hushify.exe --normal-priority` per diagnosticare la latenza. Serve Spotify desktop locale con sessione multimediale Windows. Spotify web e Spotify Connect remoto non sono supportati. L'audio non viene registrato, trasmesso o modificato.
 

@@ -18,6 +18,7 @@ Arşivi yazılabilir bir klasöre çıkarıp `hushify.exe` dosyasını çalışt
 - **Sık kesintiler:** bir uygulamanın bir saniyedeki üç duraklatması ön planda iletişim kutusu açar. Hariç tutmaya siz karar verirsiniz.
 - **Dil:** ilk açılışta Windows dili algılanır; desteklenmiyorsa İngilizce kullanılır. İki pencerede de 14 dil bulunur ve seçim kaydedilir.
 - **Çıkış:** pencere veya tepsiden; pencereyi gizlemek izlemeyi sürdürür.
+- **Tema:** arayüz ve dil menüsü Windows uygulamalarının açık veya koyu temasını otomatik olarak izler.
 
 Sabit %0,01 eşik, 50 ms örnekleme, ek bekleme yok. Tepki süresi Windows ve Spotify'a bağlıdır. EcoQoS ve düşük öncelik; gecikme sorunlarında `hushify.exe --normal-priority` kullanın. Windows medya oturumu olan yerel Spotify masaüstü gerekir. Web Spotify ve uzak Spotify Connect desteklenmez. Ses kaydedilmez, aktarılmaz veya değiştirilmez.
 
