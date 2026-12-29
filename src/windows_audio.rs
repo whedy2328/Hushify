@@ -1,6 +1,8 @@
 use crate::config::{sensitivity_text, Config, DIAGNOSTIC_POLL_MS, POLL_MS};
 use crate::diagnostics::Diagnostics;
-use crate::policy::{should_pause, should_resume, spotify_identity, DetectionGate};
+use crate::policy::{
+    should_pause, should_resume, spotify_identity, DetectionGate, StartupAutoplay,
+};
 use crate::repeat_guard::{Notice, RepeatGuard};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -344,8 +346,13 @@ fn status(session: &MediaSession) -> Option<Playback> {
 fn spotify_media(manager: &MediaManager) -> Option<MediaSession> {
     let sessions = manager.GetSessions().ok()?;
     for i in 0..sessions.Size().ok()? {
-        let s = sessions.GetAt(i).ok()?;
-        let source = s.SourceAppUserModelId().ok()?.to_string();
+        let Ok(s) = sessions.GetAt(i) else {
+            continue;
+        };
+        let Ok(source) = s.SourceAppUserModelId() else {
+            continue;
+        };
+        let source = source.to_string();
         if spotify_identity("", &source) || source.eq_ignore_ascii_case("Spotify") {
             return Some(s);
         }
@@ -471,72 +478,51 @@ impl PauseState {
         *self = Self::new();
     }
 }
-// Optional one-shot startup action: never repeatedly resumes a manual pause.
-struct AutoPlay {
-    pending: bool,
-    next_attempt: u64,
-}
-impl AutoPlay {
-    fn new(enabled: bool) -> Self {
-        Self {
-            pending: enabled,
-            next_attempt: 500,
-        }
+// Wait indefinitely for Spotify to register its session; do not launch Spotify.
+fn startup_play_step(
+    startup: &mut StartupAutoplay,
+    manager: &mut Option<MediaManager>,
+    now: u64,
+    quiet: bool,
+    allowed: bool,
+    diag: &mut Diagnostics,
+) {
+    if !startup.poll(now, allowed) {
+        return;
     }
-    fn step(
-        &mut self,
-        manager: &mut Option<MediaManager>,
-        now: u64,
-        quiet: bool,
-        allowed: bool,
-        diag: &mut Diagnostics,
-    ) {
-        if !allowed {
-            self.pending = false;
-            return;
+    if manager.is_none() {
+        *manager = MediaManager::RequestAsync().ok().and_then(wait_async);
+    }
+    let Some(session) = manager.as_ref().and_then(spotify_media) else {
+        return;
+    };
+    match status(&session) {
+        Some(Playback::Playing) => {
+            startup.finish();
+            log(diag, "Autoplay: Spotify already playing.", false);
         }
-        if !self.pending {
-            return;
-        }
-        if now >= 60000 {
-            self.pending = false;
-            log(
-                diag,
-                "Autoplay: timed out waiting for Spotify or quiet audio.",
-                false,
-            );
-            return;
-        }
-        if !quiet || now < self.next_attempt {
-            return;
-        }
-        self.next_attempt = now + 1200;
-        if manager.is_none() {
-            *manager = MediaManager::RequestAsync().ok().and_then(wait_async);
-        }
-        if let Some(session) = manager.as_ref().and_then(spotify_media) {
-            match status(&session) {
-                Some(s) if s == Playback::Playing => {
-                    self.pending = false;
-                    log(diag, "Autoplay: Spotify already playing.", false);
+        Some(s)
+            if quiet
+                && (s == Playback::Paused || s == Playback::Stopped || s == Playback::Opened) =>
+        {
+            // Spotify may register the session before it can accept playback.
+            // Retain the startup request until it actually succeeds.
+            if session
+                .GetPlaybackInfo()
+                .ok()
+                .and_then(|i| i.Controls().ok())
+                .and_then(|c| c.IsPlayEnabled().ok())
+                == Some(true)
+            {
+                if session.TryPlayAsync().ok().and_then(wait_async) == Some(true) {
+                    startup.finish();
+                    log(diag, "Autoplay: resumed Spotify.", false);
+                } else {
+                    log(diag, "Autoplay: Spotify not ready; will retry.", false);
                 }
-                Some(s)
-                    if s == Playback::Paused || s == Playback::Stopped || s == Playback::Opened =>
-                {
-                    self.pending = false;
-                    if session.TryPlayAsync().ok().and_then(wait_async) == Some(true) {
-                        log(diag, "Autoplay: resumed Spotify.", false);
-                    } else {
-                        log(
-                            diag,
-                            "Autoplay: Spotify did not accept the play request.",
-                            false,
-                        );
-                    }
-                }
-                _ => {}
             }
         }
+        _ => {}
     }
 }
 fn set_status(state: &State, text: String) {
@@ -621,7 +607,8 @@ unsafe fn worker_inner(
     log_settings(diag, &cfg, rev);
     let mut media = None;
     let mut pause = PauseState::new();
-    let mut autoplay = AutoPlay::new(cfg.autoplay);
+    let mut autoplay =
+        StartupAutoplay::new(cfg.autoplay && !std::env::args().any(|a| a == "--skip-autoplay"));
     let clock = Instant::now();
     let mut last_refresh = 0;
     let mut busy = false;
@@ -796,7 +783,11 @@ unsafe fn worker_inner(
             repeat.reset();
             pause.resume(diag);
         }
-        autoplay.step(
+        if pause.session.is_some() {
+            autoplay.finish();
+        }
+        startup_play_step(
+            &mut autoplay,
             &mut media,
             now,
             healthy && !busy && !audible,

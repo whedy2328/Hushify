@@ -15,12 +15,13 @@ Simge ve çeviriler EXE dosyasına gömülüdür. Ayar dosyaları tercihler kayd
 ## Kullanım
 
 - **Otomatik duraklatma:** Hushify Spotify'ı otomatik olarak duraklatır, Windows sistem seslerini yok sayar ve yalnız kendi duraklatmasını sürdürür.
-- **Başlangıç:** Hushify gizli başlayabilir. Otomatik oynatma zaten açık Spotify'ı bekler; Spotify'ın kendi başlangıç ayarını ayrıca yapılandırın.
+- **Başlangıç:** Hushify gizli başlayabilir. Otomatik oynatma, Spotify daha sonra elle başlatılsa bile süresiz bekler; Hushify Spotify'ı kendi başlatmaz.
 - **Filtreler:** EXE adlarını virgülle ayırın. Hariç tutma önceliklidir; boş izin listesi diğer uygulamaları kabul eder. Gri örnekler kural değildir.
 - **Sık kesintiler:** Aynı uygulamadan gelen dört hızlı duraklama hemen ön planda bir iletişim kutusu açar. Algılama aralığı gecikme ayarlarına uyarlanır. Karar verene kadar uygulama geçici olarak yok sayılır; onaysız kalıcı hariç tutma yapılmaz.
 - **Dil:** ilk açılışta Windows dili algılanır; desteklenmiyorsa İngilizce kullanılır. İki pencerede de 14 dil bulunur ve seçim kaydedilir.
 - **Çıkış:** Pencere veya tepsiden çıkın. Tepsiye küçültme açıksa X pencereyi gizler; kapalıysa Hushify'ı sonlandırır.
 - **Tema:** arayüz ve dil menüsü Windows uygulamalarının açık veya koyu temasını otomatik olarak izler.
+- **Güncellemeler:** Başlangıçta bir kez veya elle GitHub kontrol edilir, yeni sürüm için Windows bildirimi gösterilir. Otomatik güncellemeler varsayılan olarak kapalıdır; açılırsa EXE SHA-256 ile doğrulanır ve pencere küçültüldüğünde veya gizlendiğinde yüklenir.
 
 Gelişmiş ayarlarda hassasiyet, minimum ses süresi, sessizlik beklemesi ve filtreleri ayarlayın. Varsayılan: %0, minimum ses 0 ms, sessizlik 0 ms; örnekleme 50 ms. Tepki süresi Windows ve Spotify'a bağlıdır. EcoQoS ve düşük öncelik; gecikme sorunlarında `hushify.exe --normal-priority` kullanın. Windows medya oturumu olan yerel Spotify masaüstü gerekir. Web Spotify ve uzak Spotify Connect desteklenmez. Ses kaydedilmez, aktarılmaz veya değiştirilmez.
 

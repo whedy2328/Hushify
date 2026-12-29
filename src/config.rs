@@ -13,6 +13,7 @@ pub const DIAGNOSTIC_POLL_MS: u32 = 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub autoplay: bool,
+    pub auto_update: bool,
     pub diagnostics: bool,
     pub ignore: HashSet<String>,
     pub only: HashSet<String>,
@@ -25,6 +26,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             autoplay: false,
+            auto_update: false,
             diagnostics: false,
             ignore: HashSet::new(),
             only: HashSet::new(),
@@ -78,6 +80,7 @@ impl Config {
             let v = value.trim();
             match key.trim() {
                 "autoplay" => c.autoplay = bool_value(v),
+                "auto_update" => c.auto_update = bool_value(v),
                 "diagnostics" => c.diagnostics = bool_value(v),
                 "close_to_tray" => c.close_to_tray = bool_value(v),
                 "sensitivity_pct" => {
@@ -114,8 +117,8 @@ impl Config {
         c
     }
     pub fn to_text(&self) -> String {
-        format!("autoplay={}\ndiagnostics={}\nclose_to_tray={}\nsensitivity_pct={}\nmin_sound_ms={}\nquiet_ms={}\nignore_list_version=2\nignore={}\nonly={}\n",
-            self.autoplay,self.diagnostics,self.close_to_tray,sensitivity_text(self.sensitivity),self.min_sound_ms,self.quiet_ms,list(&self.ignore),list(&self.only))
+        format!("autoplay={}\nauto_update={}\ndiagnostics={}\nclose_to_tray={}\nsensitivity_pct={}\nmin_sound_ms={}\nquiet_ms={}\nignore_list_version=2\nignore={}\nonly={}\n",
+            self.autoplay,self.auto_update,self.diagnostics,self.close_to_tray,sensitivity_text(self.sensitivity),self.min_sound_ms,self.quiet_ms,list(&self.ignore),list(&self.only))
     }
     pub fn read(p: &Path) -> Self {
         fs::read_to_string(p)
@@ -135,6 +138,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_update_is_opt_in_and_persists() {
+        assert!(!Config::default().auto_update);
+        assert!(!Config::from_text("autoplay=true").auto_update);
+        let c = Config::from_text("auto_update=true");
+        assert!(c.auto_update);
+        assert!(Config::from_text(&c.to_text()).auto_update);
+    }
     #[test]
     fn legacy_config_migrates_without_losing_user_choices() {
         let c=Config::from_text("enabled=true\nautoplay=true\nmode=fade_only\nthreshold=1\npoll_ms=999\nfade_out_ms=3000\nignore_system=false\nignore_list_version=2\nignore=frame-tools.exe,telegram.exe\nonly=zen.exe");

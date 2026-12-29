@@ -15,12 +15,13 @@ Pictograma și traducerile sunt încorporate în EXE. Fișierele de configurare 
 ## Utilizare
 
 - **Pauză automată:** Hushify pune Spotify automat în pauză, ignoră sunetele de sistem Windows și reia doar pauzele inițiate de el.
-- **Pornire:** opțional, Hushify pornește ascuns. Redarea automată așteaptă Spotify deja pornit; configurează separat pornirea Spotify.
+- **Pornire:** opțional, Hushify pornește ascuns. Redarea automată așteaptă Spotify oricât, chiar dacă îl pornești manual mai târziu; Hushify nu lansează Spotify.
 - **Filtre:** nume EXE separate prin virgule. Excluderile au prioritate, o listă de permisiuni goală permite restul aplicațiilor. Exemplele gri nu sunt reguli.
 - **Întreruperi frecvente:** Patru pauze rapide ale aceleiași aplicații deschid imediat un dialog deasupra ferestrelor. Intervalul de detectare se adaptează întârzierilor. Aplicația este ignorată temporar până la decizie; excluderea permanentă necesită acordul.
 - **Limbă:** la prima pornire este detectată limba Windows, cu engleza ca rezervă. Ambele ferestre oferă 14 limbi și rețin alegerea manuală.
 - **Ieșire:** Ieșire din fereastră sau tray. Dacă minimizarea în tray la închidere este activă, X ascunde fereastra; altfel închide Hushify.
 - **Temă:** interfața și meniul de limbă urmează automat tema luminoasă sau întunecată a aplicațiilor Windows.
+- **Actualizări:** verifică GitHub o dată la pornire sau manual și anunță o versiune nouă prin Windows. Actualizarea automată este dezactivată implicit; dacă este activată, verifică EXE prin SHA-256 și instalează când fereastra este minimizată sau ascunsă.
 
 În setările avansate poți modifica sensibilitatea, durata minimă a sunetului, timpul de liniște și filtrele. Implicit: 0%, sunet minim 0 ms, liniște 0 ms; eșantionare 50 ms. Reacția depinde de Windows și Spotify. EcoQoS și prioritate joasă; folosește `hushify.exe --normal-priority` pentru diagnosticarea întârzierii. Este necesar Spotify desktop local cu sesiune media Windows. Spotify web și Spotify Connect la distanță nu sunt acceptate. Sunetul nu este înregistrat, transmis sau modificat.
 

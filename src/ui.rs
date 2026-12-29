@@ -2,10 +2,12 @@ use crate::config::{list, names, parse_delay, parse_sensitivity, sensitivity_tex
 use crate::diagnostics::LOG_NAME;
 use crate::i18n::{local_status, Lang, LANGS};
 use crate::repeat_guard::Notice;
+use crate::update::{self, Check, Release};
 use crate::windows_audio::{self, executable_dir, Shared, State};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -29,8 +31,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 const CLASS: PCWSTR = w!("HushifySettingsWindow");
@@ -63,6 +65,10 @@ const AUTOPLAY_HINT: i32 = 123;
 const STATUS_DETAIL: i32 = 122;
 const HEADER: i32 = 130;
 const TAG: i32 = 131;
+const VERSION: i32 = 152;
+const UPDATES: i32 = 153;
+const UPDATE_CHECK: usize = 4000;
+const UPDATE_AUTO: usize = 4001;
 const GENERAL: i32 = 132;
 const FILTERS: i32 = 136;
 const DETECTION: i32 = 137;
@@ -330,6 +336,8 @@ struct Ui {
     autostart: Cell<bool>,
     autoplay: Cell<bool>,
     diagnostics: Cell<bool>,
+    auto_update: Cell<bool>,
+    updates: RefCell<UpdateState>,
     theme: Theme,
     tooltip: RefCell<Option<Tooltip>>,
 }
@@ -510,14 +518,18 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         LANG_PICK,
         &format!("{} ▾", l.code().to_ascii_uppercase()),
     );
+    update_button(hwnd, ui);
     translate_advanced(hwnd, ui);
     update_status(hwnd, ui, true);
     let _ = InvalidateRect(Some(hwnd), None, true);
 }
 unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     let t = &ui.theme;
-    label(hwnd, HEADER, 22, 10, 290, 38, t.title);
+    label(hwnd, HEADER, 22, 10, 112, 38, t.title);
+    label(hwnd, VERSION, 137, 27, 85, 22, t.small);
+    put(hwnd, VERSION, env!("CARGO_PKG_VERSION"));
     label(hwnd, TAG, 24, 46, 305, 19, t.small);
+    button(hwnd, UPDATES, 226, 24, 116, 30, t.font);
     button(hwnd, LANG_PICK, 348, 24, 104, 30, t.font);
     label(hwnd, STATUS, 38, 77, 414, 24, t.section);
     label(hwnd, STATUS_DETAIL, 38, 102, 414, 19, t.small);
@@ -739,6 +751,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
         _ => None,
     };
     let selected = match id {
+        UPDATES => ui.updates.borrow().available.is_some() || ui.updates.borrow().staged.is_some(),
         APPLY | ACCEPT_NOTICE => true,
         _ => false,
     };
@@ -786,7 +799,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             card()
         };
         let line = if selected || focus { green() } else { border() };
-        let surrounding = if matches!(id, LANG_PICK | ADVANCED | APPLY | HIDE | EXIT) {
+        let surrounding = if matches!(id, LANG_PICK | UPDATES | ADVANCED | APPLY | HIDE | EXIT) {
             ui.theme.bg()
         } else {
             ui.theme.card()
@@ -883,6 +896,300 @@ unsafe fn tray_menu(hwnd: HWND, ui: &Ui) {
 unsafe fn message(hwnd: HWND, txt: &str, style: MESSAGEBOX_STYLE) {
     let b = wide(txt);
     let _ = MessageBoxW(Some(hwnd), PCWSTR(b.as_ptr()), w!("Hushify"), style);
+}
+#[derive(Default)]
+struct UpdateState {
+    job: Option<Receiver<UpdateResult>>,
+    manual: bool,
+    available: Option<Release>,
+    staged: Option<PathBuf>,
+    notified: Option<String>,
+    downloading: bool,
+}
+enum UpdateResult {
+    Checked(Result<Check, String>),
+    Downloaded(Result<PathBuf, String>),
+}
+unsafe fn update_button(hwnd: HWND, ui: &Ui) {
+    let lang = ui.lang.get();
+    let u = ui.updates.borrow();
+    let label = if u.downloading {
+        lang.text("Updating…", "Загрузка…")
+    } else if u.job.is_some() {
+        lang.text("Checking…", "Проверка…")
+    } else if u.available.is_some() || u.staged.is_some() {
+        lang.text("Update ready", "Новая версия")
+    } else {
+        lang.text("Updates", "Обновления")
+    };
+    drop(u);
+    put(hwnd, UPDATES, label);
+    redraw(hwnd, UPDATES);
+}
+unsafe fn update_notice(hwnd: HWND, ui: &Ui, version: &str) {
+    let l = ui.lang.get();
+    let body = wide(&format!(
+        "{} {}",
+        l.text(
+            "New Hushify version available:",
+            "Доступна новая версия Hushify:"
+        ),
+        version
+    ));
+    let title = wide("Hushify");
+    let mut n = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    let count = body.len().min(n.szInfo.len() - 1);
+    n.szInfo[..count].copy_from_slice(&body[..count]);
+    n.szInfoTitle[..title.len()].copy_from_slice(&title);
+    let _ = Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+unsafe fn begin_check(hwnd: HWND, ui: &Ui, manual: bool) {
+    let mut u = ui.updates.borrow_mut();
+    if u.job.is_some() {
+        u.manual |= manual;
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    u.job = Some(rx);
+    u.manual = manual;
+    u.downloading = false;
+    drop(u);
+    std::thread::spawn(move || {
+        let _ = tx.send(UpdateResult::Checked(update::check()));
+    });
+    update_button(hwnd, ui);
+}
+unsafe fn begin_download(hwnd: HWND, ui: &Ui, r: Release, manual: bool) {
+    let mut u = ui.updates.borrow_mut();
+    if u.job.is_some() || u.staged.is_some() {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let dir = ui.dir.clone();
+    u.job = Some(rx);
+    u.manual = manual;
+    u.downloading = true;
+    drop(u);
+    std::thread::spawn(move || {
+        let _ = tx.send(UpdateResult::Downloaded(update::stage(&r, &dir)));
+    });
+    update_button(hwnd, ui);
+}
+unsafe fn ask_update(hwnd: HWND, ui: &Ui, release: &Release) -> bool {
+    let l = ui.lang.get();
+    let text = wide(&format!(
+        "{} {}\n\n{}",
+        l.text(
+            "New Hushify version available:",
+            "Доступна новая версия Hushify:"
+        ),
+        release.version,
+        l.text(
+            "Install and restart Hushify?",
+            "Установить и перезапустить Hushify?"
+        )
+    ));
+    let previous = ui.question_open.replace(true);
+    let result = MessageBoxW(
+        Some(hwnd),
+        PCWSTR(text.as_ptr()),
+        w!("Hushify"),
+        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+    ) == IDYES;
+    ui.question_open.set(previous);
+    result
+}
+unsafe fn manual_update(hwnd: HWND, ui: &Ui) {
+    let (release, staged, checking) = {
+        let u = ui.updates.borrow();
+        (u.available.clone(), u.staged.is_some(), u.job.is_some())
+    };
+    if checking {
+        let mut u = ui.updates.borrow_mut();
+        if !u.downloading {
+            u.manual = true;
+        }
+        return;
+    }
+    if let Some(r) = release {
+        if ask_update(hwnd, ui, &r) {
+            if staged {
+                ui.updates.borrow_mut().manual = true;
+                poll_update(hwnd, ui);
+            } else {
+                begin_download(hwnd, ui, r, true);
+            }
+        }
+    } else {
+        begin_check(hwnd, ui, true);
+    }
+}
+unsafe fn update_menu(hwnd: HWND, ui: &Ui) {
+    let l = ui.lang.get();
+    let rows = vec![
+        (
+            UPDATE_CHECK,
+            l.text("Check / install update", "Проверить / установить")
+                .to_string(),
+            false,
+        ),
+        (
+            UPDATE_AUTO,
+            l.text("Automatic updates", "Автообновление").to_string(),
+            ui.auto_update.get(),
+        ),
+    ];
+    match choose_popup(hwnd, ui, UPDATES, rows, 280) {
+        Some(UPDATE_CHECK) => manual_update(hwnd, ui),
+        Some(UPDATE_AUTO) => {
+            let enabled = !ui.auto_update.get();
+            let mut cfg = ui.state.lock().unwrap().config.clone();
+            cfg.auto_update = enabled;
+            if cfg.save(&ui.dir.join("settings.ini")).is_ok() {
+                ui.auto_update.set(enabled);
+                if let Ok(mut s) = ui.state.lock() {
+                    s.config = cfg;
+                    s.revision = s.revision.wrapping_add(1);
+                }
+                if enabled {
+                    let available = ui.updates.borrow().available.clone();
+                    if let Some(r) = available {
+                        begin_download(hwnd, ui, r, false);
+                    }
+                }
+            } else {
+                message(hwnd, l.text("Could not save settings.ini. Move Hushify to a writable folder.", "Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."), MB_OK|MB_ICONERROR);
+            }
+        }
+        _ => {}
+    }
+}
+unsafe fn poll_update(hwnd: HWND, ui: &Ui) {
+    if ui.question_open.get() {
+        return;
+    }
+    let result = {
+        let mut u = ui.updates.borrow_mut();
+        let r = u.job.as_ref().map(|rx| rx.try_recv());
+        match r {
+            Some(Ok(v)) => {
+                u.job = None;
+                u.downloading = false;
+                Some((v, u.manual))
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                u.job = None;
+                u.downloading = false;
+                None
+            }
+            _ => None,
+        }
+    };
+    let l = ui.lang.get();
+    if let Some((result, manual)) = result {
+        match result {
+            UpdateResult::Checked(Ok(Check::Available(r))) => {
+                let notify = {
+                    let mut u = ui.updates.borrow_mut();
+                    u.available = Some(r.clone());
+                    let notify = u.notified.as_deref() != Some(&r.version);
+                    u.notified = Some(r.version.clone());
+                    notify
+                };
+                if notify {
+                    update_notice(hwnd, ui, &r.version);
+                }
+                if manual {
+                    if ask_update(hwnd, ui, &r) {
+                        begin_download(hwnd, ui, r, true);
+                    }
+                } else if ui.auto_update.get() {
+                    begin_download(hwnd, ui, r, false);
+                }
+            }
+            UpdateResult::Checked(Ok(Check::Current)) => {
+                ui.updates.borrow_mut().available = None;
+                if manual {
+                    message(
+                        hwnd,
+                        l.text(
+                            "Hushify is up to date.",
+                            "Установлена последняя версия Hushify.",
+                        ),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+            }
+            UpdateResult::Checked(Ok(Check::NoRelease)) => {
+                if manual {
+                    message(
+                        hwnd,
+                        l.text(
+                            "No public release available.",
+                            "Публичных релизов пока нет.",
+                        ),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+            }
+            UpdateResult::Downloaded(Ok(path)) => {
+                ui.updates.borrow_mut().staged = Some(path);
+            }
+            UpdateResult::Checked(Err(_)) | UpdateResult::Downloaded(Err(_)) => {
+                if manual {
+                    message(
+                        hwnd,
+                        l.text(
+                            "Update failed. Try again later.",
+                            "Не удалось обновить. Повторите попытку позже.",
+                        ),
+                        MB_OK | MB_ICONWARNING,
+                    );
+                }
+            }
+        }
+        update_button(hwnd, ui);
+    }
+    let (path, manual) = {
+        let u = ui.updates.borrow();
+        (u.staged.clone(), u.manual)
+    };
+    // Automatic installation waits until the window is hidden/minimized, so it
+    // cannot interrupt someone editing settings. Explicit manual install can restart immediately.
+    let background = !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool();
+    if let Some(path) = path {
+        if manual || (ui.auto_update.get() && background) {
+            match update::launch(&path, background) {
+                Ok(()) => {
+                    ui.updates.borrow_mut().staged = None; // helper now owns the file
+                    let _ = SetEvent(ui.stop);
+                    let _ = DestroyWindow(hwnd);
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(&path);
+                    ui.updates.borrow_mut().staged = None;
+                    if manual {
+                        message(
+                            hwnd,
+                            l.text(
+                                "Update failed. Try again later.",
+                                "Не удалось обновить. Повторите попытку позже.",
+                            ),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                    update_button(hwnd, ui);
+                }
+            }
+        }
+    }
 }
 unsafe fn invalid_input(hwnd: HWND, ui: &Ui, id: i32) {
     if !ui.advanced.replace(true) {
@@ -1048,6 +1355,7 @@ struct LanguagePopup<'a> {
     result: Cell<Option<usize>>,
     hover_id: Cell<Option<usize>>,
     row_height: i32,
+    rows: Vec<(usize, String, bool)>,
 }
 fn menu_id_selected(ui: &Ui) -> usize {
     if ui.automatic_lang.get() {
@@ -1062,12 +1370,12 @@ fn lang_row_y(index: usize, h: i32) -> i32 {
 unsafe fn draw_language_row(p: &LanguagePopup<'_>, d: &DRAWITEMSTRUCT) {
     let ui = p.ui;
     let id = d.CtlID as usize;
-    let Some(name) = language_name(ui, id) else {
+    let Some((_, name, selected)) = p.rows.iter().find(|row| row.0 == id) else {
         return;
     };
+    let selected = *selected;
     let dc = d.hDC;
     let r = d.rcItem;
-    let selected = menu_id_selected(ui) == id;
     let hot = p.hover_id.get() == Some(id) || (d.itemState.0 & (ODS_SELECTED.0 | ODS_FOCUS.0)) != 0;
     FillRect(dc, &r, ui.theme.card());
     if hot || selected {
@@ -1138,7 +1446,7 @@ unsafe extern "system" fn language_popup_proc(
         }
         WM_COMMAND => {
             let id = (wp.0 & 0xffff) as usize;
-            if (LANG_AUTO..LANG_BASE + LANGS.len()).contains(&id) {
+            if p.rows.iter().any(|row| row.0 == id) {
                 p.result.set(Some(id));
                 let _ = DestroyWindow(hwnd);
             }
@@ -1150,9 +1458,7 @@ unsafe extern "system" fn language_popup_proc(
             let hovered = if GetCursorPos(&mut point).is_ok() {
                 let child = WindowFromPoint(point);
                 let id = GetDlgCtrlID(child) as usize;
-                if IsChild(hwnd, child).as_bool()
-                    && (LANG_AUTO..LANG_BASE + LANGS.len()).contains(&id)
-                {
+                if IsChild(hwnd, child).as_bool() && p.rows.iter().any(|row| row.0 == id) {
                     Some(id)
                 } else {
                     None
@@ -1186,7 +1492,17 @@ unsafe extern "system" fn language_popup_proc(
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
-unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
+unsafe fn choose_popup(
+    owner: HWND,
+    ui: &Ui,
+    anchor_id: i32,
+    rows: Vec<(usize, String, bool)>,
+    preferred_width: i32,
+) -> Option<usize> {
+    let first_id = rows.first()?.0;
+    let last_id = rows.last()?.0;
+    let focus = rows.iter().find(|r| r.2).map(|r| r.0).unwrap_or(first_id);
+    let count = rows.len();
     let module = GetModuleHandleW(PCWSTR::null()).ok()?;
     let instance = HINSTANCE(module.0);
     let cls = WNDCLASSW {
@@ -1199,7 +1515,7 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
     };
     let _ = RegisterClassW(&cls);
     let mut anchor = RECT::default();
-    let control = item(owner, LANG_PICK)?;
+    let control = item(owner, anchor_id)?;
     let _ = GetWindowRect(control, &mut anchor);
     let mut monitor = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -1220,11 +1536,10 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
             anchor.bottom + 500,
         )
     };
-    let width = LANG_WIDTH.min((work.right - work.left).max(1));
-    let row_height = ((work.bottom - work.top - 2 * LANG_MARGIN - LANG_DIVIDER)
-        / LANG_ROW_COUNT as i32)
-        .clamp(16, 26);
-    let height = LANG_MARGIN * 2 + LANG_ROW_COUNT as i32 * row_height + LANG_DIVIDER;
+    let width = preferred_width.min((work.right - work.left).max(1));
+    let row_height =
+        ((work.bottom - work.top - 2 * LANG_MARGIN - LANG_DIVIDER) / count as i32).clamp(16, 26);
+    let height = LANG_MARGIN * 2 + count as i32 * row_height + LANG_DIVIDER;
     let x = (anchor.right - width).clamp(work.left, (work.right - width).max(work.left));
     let below = anchor.bottom + 3;
     let above = anchor.top - height - 3;
@@ -1255,6 +1570,7 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
         result: Cell::new(None),
         hover_id: Cell::new(None),
         row_height,
+        rows,
     });
     SetWindowLongPtrW(
         hwnd,
@@ -1274,9 +1590,9 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
         std::mem::size_of_val(&corner) as u32,
     );
     // Real native button controls expose names and focus to accessibility tools.
-    for index in 0..LANG_ROW_COUNT {
-        let id = LANG_AUTO + index;
-        let name = wide(language_name(ui, id).unwrap_or(""));
+    for (index, (id, name, _)) in popup.rows.iter().enumerate() {
+        let id = *id;
+        let name = wide(name);
         if let Ok(row) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("BUTTON"),
@@ -1307,12 +1623,12 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
         return None;
     }
     let _ = SetForegroundWindow(hwnd);
-    if let Some(row) = item(hwnd, menu_id_selected(ui) as i32) {
+    if let Some(row) = item(hwnd, focus as i32) {
         let _ = SetFocus(Some(row));
     }
     SetTimer(Some(hwnd), 1, 60, None);
     let mut msg = MSG::default();
-    let mut focus_id = menu_id_selected(ui);
+    let mut focus_id = focus;
     while IsWindow(Some(hwnd)).as_bool() {
         let status = GetMessageW(&mut msg, None, 0, 0).0;
         if status <= 0 {
@@ -1324,7 +1640,7 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
         if msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool()) {
             let key = msg.wParam.0 as u16;
             let current = GetDlgCtrlID(GetFocus()) as usize;
-            if (LANG_AUTO..LANG_BASE + LANGS.len()).contains(&current) {
+            if (first_id..=last_id).contains(&current) {
                 focus_id = current;
             }
             if key == VK_ESCAPE.0 {
@@ -1343,18 +1659,18 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
                 || key == VK_END.0
             {
                 focus_id = if key == VK_HOME.0 {
-                    LANG_AUTO
+                    first_id
                 } else if key == VK_END.0 {
-                    LANG_BASE + LANGS.len() - 1
+                    last_id
                 } else if key == VK_UP.0 {
-                    if focus_id == LANG_AUTO {
-                        LANG_BASE + LANGS.len() - 1
+                    if focus_id == first_id {
+                        last_id
                     } else {
                         focus_id - 1
                     }
                 } else {
-                    if focus_id == LANG_BASE + LANGS.len() - 1 {
-                        LANG_AUTO
+                    if focus_id == last_id {
+                        first_id
                     } else {
                         focus_id + 1
                     }
@@ -1376,7 +1692,20 @@ unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
         let _ = SetForegroundWindow(owner);
         let _ = SetFocus(Some(control));
     }
-    match popup.result.get()? {
+    popup.result.get()
+}
+unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
+    let rows = (0..LANG_ROW_COUNT)
+        .map(|i| {
+            let id = LANG_AUTO + i;
+            (
+                id,
+                language_name(ui, id).unwrap_or("").to_string(),
+                id == menu_id_selected(ui),
+            )
+        })
+        .collect();
+    match choose_popup(owner, ui, LANG_PICK, rows, LANG_WIDTH)? {
         LANG_AUTO => Some((system_lang(), true)),
         id => LANGS
             .get(id.checked_sub(LANG_BASE)?)
@@ -1437,7 +1766,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let h = HWND(lp.0 as *mut _);
             let id = GetDlgCtrlID(h);
             let is_field = msg == WM_CTLCOLOREDIT;
-            let root = matches!(id, HEADER | TAG);
+            let root = matches!(id, HEADER | TAG | VERSION);
             let (bk, brush) = if is_field {
                 (field(), ui.theme.field())
             } else if root {
@@ -1447,7 +1776,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             };
             let fg = if id == STATUS && ui.last_notice.get().is_some() {
                 amber()
-            } else if matches!(id, TAG | STATUS_DETAIL | IGNORE_L | ONLY_L | AUTOPLAY_HINT) {
+            } else if matches!(
+                id,
+                TAG | VERSION | STATUS_DETAIL | IGNORE_L | ONLY_L | AUTOPLAY_HINT
+            ) {
                 sub()
             } else {
                 fg()
@@ -1474,6 +1806,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let _ = DestroyWindow(hwnd);
             } else {
                 update_status(hwnd, ui, false);
+                poll_update(hwnd, ui);
             }
             LRESULT(0)
         }
@@ -1485,6 +1818,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let e = lp.0 as u32;
             if e == WM_LBUTTONUP || e == WM_LBUTTONDBLCLK {
                 show(hwnd);
+            } else if e == NIN_BALLOONUSERCLICK {
+                show(hwnd);
+                manual_update(hwnd, ui);
             } else if e == WM_RBUTTONUP {
                 tray_menu(hwnd, ui);
             }
@@ -1504,6 +1840,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 HIDE => {
                     let _ = ShowWindow(hwnd, if ui.tray.get() { SW_HIDE } else { SW_MINIMIZE });
                 }
+                UPDATES => update_menu(hwnd, ui),
                 LANG_PICK => {
                     if let Some((l, auto)) = choose_language(hwnd, ui) {
                         change_lang(hwnd, ui, l, auto);
@@ -1551,6 +1888,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            if let Some(path) = ui.updates.borrow_mut().staged.take() {
+                let _ = std::fs::remove_file(path);
+            }
             ui.tooltip.borrow_mut().take();
             let _ = SetEvent(ui.stop);
             remove_tray(hwnd);
@@ -1648,7 +1988,7 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 1.0.0"),
+            w!("Hushify"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -1700,6 +2040,8 @@ pub fn run() {
             autostart: Cell::new(startup_enabled()),
             autoplay: Cell::new(config.autoplay),
             diagnostics: Cell::new(config.diagnostics),
+            auto_update: Cell::new(config.auto_update),
+            updates: RefCell::new(UpdateState::default()),
             theme: Theme::new(),
             tooltip: RefCell::new(None),
         });
@@ -1707,6 +2049,8 @@ pub fn run() {
         build(hwnd, &ui, &config);
         add_tray(hwnd, &ui);
         SetTimer(Some(hwnd), TIMER, 250, None);
+        update::cleanup(&std::env::args_os().collect::<Vec<_>>());
+        begin_check(hwnd, &ui, false);
         if !args.iter().any(|a| a == "--background") || !ui.tray.get() {
             show(hwnd);
         }
@@ -1800,7 +2144,7 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
         (&[DIAGNOSTICS],"Enable detailed local diagnostics with a 20 ms target polling interval. Review the log before sharing it.","Включает локальную подробную диагностику с целевым опросом 20 мс. Проверьте журнал перед отправкой."),
         (&[OPEN_LOG],"Open Hushify.log to review it or attach it to a GitHub issue.","Открывает Hushify.log для просмотра или прикрепления к Issue на GitHub."),
         (&[AUTOSTART],"Starts Hushify hidden when Windows starts.","Запускает Hushify в трее при входе в Windows."),
-        (&[AUTOPLAY,AUTOPLAY_HINT],"Waits for the already running Spotify app and resumes its playback on Hushify launch.","При запуске Hushify дожидается уже запущенного Spotify и продолжает воспроизведение."),
+        (&[AUTOPLAY,AUTOPLAY_HINT],"Waits for Spotify to start, even later, and plays music once it is ready.","Дожидается запуска Spotify, даже позднего, и включает музыку, когда плеер готов."),
         (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Separate executable names with commas.","Эти приложения не прерывают Spotify. Разделяйте имена EXE запятыми."),
         (&[ONLY,ONLY_L],"Only listed executables can interrupt Spotify. Empty allows all except exclusions.","Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
         (&[ACCEPT_NOTICE],"Add this app to your editable exclusion list.","Добавить приложение в редактируемый список исключений."),

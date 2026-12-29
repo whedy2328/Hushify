@@ -47,9 +47,55 @@ impl DetectionGate {
         self.busy
     }
 }
+/// One startup play request, but waiting for Spotify has no deadline.
+pub struct StartupAutoplay {
+    pending: bool,
+    next_attempt: u64,
+}
+impl StartupAutoplay {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            pending: enabled,
+            next_attempt: 500,
+        }
+    }
+    pub fn poll(&mut self, now: u64, enabled: bool) -> bool {
+        if !enabled {
+            self.pending = false;
+        }
+        if !self.pending || now < self.next_attempt {
+            return false;
+        }
+        self.next_attempt = now.saturating_add(1200);
+        true
+    }
+    pub fn finish(&mut self) {
+        self.pending = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_waits_even_hours_for_spotify_and_retries_not_ready() {
+        let mut a = StartupAutoplay::new(true);
+        assert!(!a.poll(0, true));
+        assert!(a.poll(500, true));
+        assert!(!a.poll(1000, true));
+        assert!(a.poll(600_000, true));
+        assert!(a.poll(3_600_000, true));
+        a.finish();
+        assert!(!a.poll(3_601_200, true));
+    }
+    #[test]
+    fn startup_disabled_or_consumed_never_restarts_music() {
+        let mut a = StartupAutoplay::new(false);
+        assert!(!a.poll(500, true));
+        let mut b = StartupAutoplay::new(true);
+        assert!(!b.poll(500, false));
+        assert!(!b.poll(60_000, true));
+    }
     #[test]
     fn activation_and_quiet_intervals_are_independent() {
         let mut d = DetectionGate::default();

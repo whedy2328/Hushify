@@ -15,12 +15,13 @@ L’icône et les traductions sont intégrées à l’EXE. Les fichiers de confi
 ## Utilisation
 
 - **Pause automatique :** Hushify met Spotify en pause automatiquement, ignore les sons système Windows et reprend uniquement ses propres pauses; Spotify gère les transitions.
-- **Démarrage :** Hushify peut démarrer masqué. La lecture automatique attend Spotify déjà lancé; configurez séparément le démarrage de Spotify.
+- **Démarrage :** Hushify peut démarrer masqué. La lecture automatique attend Spotify sans limite, même s’il est lancé manuellement plus tard ; Hushify ne lance pas Spotify lui-même.
 - **Filtres :** noms EXE séparés par des virgules. Les exclusions sont prioritaires; une liste d'autorisation vide permet les autres applications. Les exemples gris ne sont pas des règles.
 - **Interruptions fréquentes :** Quatre pauses rapides de la même application ouvrent immédiatement un dialogue au premier plan. La fenêtre de détection s’adapte aux délais. L’application est ignorée temporairement jusqu’à votre décision; aucune exclusion permanente sans accord.
 - **Langues :** détection de la langue Windows au premier lancement, anglais en secours. Les deux fenêtres proposent 14 langues et mémorisent le choix.
 - **Quitter :** Quittez depuis la fenêtre ou la zone de notification. Si Fermer vers la zone de notification est activé, X masque la fenêtre; sinon, X quitte Hushify.
 - **Thème :** l’interface et le menu des langues suivent automatiquement le mode clair ou sombre des applications Windows.
+- **Mises à jour :** vérification GitHub une fois au démarrage ou manuellement, notification Windows si nouvelle version. Les mises à jour automatiques sont désactivées par défaut ; si activées, l’EXE est vérifié par SHA-256 et installé lorsque la fenêtre est réduite ou masquée.
 
 Les paramètres avancés permettent de modifier la sensibilité, la durée sonore minimale, l’attente de silence et les filtres. Défauts : 0 %, son minimal 0 ms, silence 0 ms; échantillonnage 50 ms. La réactivité dépend de Windows et Spotify. EcoQoS et priorité basse; `hushify.exe --normal-priority` pour diagnostiquer la latence. Spotify de bureau local et une session multimédia Windows sont requis. Spotify web et Connect distant ne sont pas pris en charge. Le son n'est ni enregistré, ni transmis, ni modifié.
 
