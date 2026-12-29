@@ -5,6 +5,7 @@ mod i18n;
 mod policy;
 #[cfg(windows)]
 mod ui;
+mod validation;
 #[cfg(windows)]
 mod windows_audio;
 

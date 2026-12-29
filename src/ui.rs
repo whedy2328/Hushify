@@ -1,11 +1,12 @@
 use crate::config::{list, names, Config, Mode};
 use crate::i18n::{local_status, Lang};
+use crate::validation::{choose, Issue, FIELDS};
 use crate::windows_audio::{self, executable_dir, Shared, State};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use windows::core::{w, PCWSTR};
+use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS,
     HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM,
@@ -20,7 +21,8 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
 };
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED};
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -67,7 +69,9 @@ const IN_L: i32 = 141;
 const PCT_L: i32 = 142;
 const IGNORE_L: i32 = 143;
 const ONLY_L: i32 = 144;
-const FOOTNOTE: i32 = 145;
+const WARN_TITLE: i32 = 145;
+const WARN_DETAIL: i32 = 146;
+const NUM_IDS: [i32; 6] = [THRESHOLD, ATTACK, RELEASE, FADE_OUT, FADE_IN, PERCENT];
 const TIMER: usize = 1;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -83,6 +87,10 @@ const FG: COLORREF = rgb(245, 245, 245);
 const SUB: COLORREF = rgb(175, 181, 178);
 const GREEN: COLORREF = rgb(111, 227, 169);
 const DEEP: COLORREF = rgb(16, 45, 33);
+const AMBER: COLORREF = rgb(255, 201, 109);
+const AMBER_BG: COLORREF = rgb(56, 44, 28);
+const RED: COLORREF = rgb(255, 151, 154);
+const RED_BG: COLORREF = rgb(61, 35, 38);
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("Hushify");
 
@@ -148,6 +156,8 @@ struct Theme {
     bg: HBRUSH,
     card: HBRUSH,
     field: HBRUSH,
+    amber: HBRUSH,
+    red: HBRUSH,
     font: HFONT,
     title: HFONT,
     section: HFONT,
@@ -177,6 +187,8 @@ impl Theme {
             bg: CreateSolidBrush(BG),
             card: CreateSolidBrush(CARD),
             field: CreateSolidBrush(FIELD),
+            amber: CreateSolidBrush(AMBER_BG),
+            red: CreateSolidBrush(RED_BG),
             font: font(15, 400),
             title: font(29, 600),
             section: font(17, 600),
@@ -191,6 +203,8 @@ impl Drop for Theme {
                 self.bg.0,
                 self.card.0,
                 self.field.0,
+                self.amber.0,
+                self.red.0,
                 self.font.0,
                 self.title.0,
                 self.section.0,
@@ -218,6 +232,10 @@ struct Ui {
     system: Cell<bool>,
     mode: Cell<Mode>,
     theme: Theme,
+    ready: Cell<bool>,
+    issues: Cell<[Issue; 6]>,
+    selected_issue: Cell<Option<usize>>,
+    tooltip: RefCell<Option<Tooltip>>,
 }
 unsafe fn child(
     hwnd: HWND,
@@ -262,7 +280,7 @@ unsafe fn label(hwnd: HWND, id: i32, x: i32, y: i32, wid: i32, hei: i32, font: H
         hwnd,
         w!("STATIC"),
         "",
-        WINDOW_STYLE(0),
+        WINDOW_STYLE(0x0100),
         id,
         x,
         y,
@@ -374,15 +392,23 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         (APPLY, "Apply", "Применить"),
         (HIDE, "Hide to tray", "Свернуть"),
         (EXIT, "Exit", "Выход"),
-        (
-            FOOTNOTE,
-            "0 = immediate / maximum sensitivity. Non-zero values recommended. Apply to save.",
-            "0 = мгновенно / максимальная чувствительность. Рекомендуются ненулевые значения.",
-        ),
         (EN, "EN", "EN"),
         (RU, "RU", "RU"),
     ] {
         put(hwnd, id, l.text(en, ru));
+    }
+    // Center the whole label-and-switch group, with language-specific width.
+    if let Some(h) = item(hwnd, AUTOPLAY) {
+        let width = if l == Lang::Ru { 330 } else { 270 };
+        let _ = SetWindowPos(
+            h,
+            None,
+            (640 - width) / 2,
+            layout_y(215),
+            width,
+            layout_y(34),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
     let status = ui
         .state
@@ -406,13 +432,13 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     label(hwnd, GENERAL, 27, 150, 580, 22, t.section);
     button(hwnd, ENABLE, 27, 177, 286, 34, t.font);
     button(hwnd, AUTOSTART, 322, 177, 288, 34, t.font);
-    button(hwnd, AUTOPLAY, 27, 215, 583, 34, t.font);
+    button(hwnd, AUTOPLAY, 155, 215, 330, 34, t.font);
     label(hwnd, ACTION, 27, 274, 580, 24, t.section);
     button(hwnd, FADE_PAUSE, 27, 301, 191, 36, t.font);
     button(hwnd, FADE_ONLY, 223, 301, 191, 36, t.font);
     button(hwnd, PAUSE_ONLY, 419, 301, 191, 36, t.font);
     label(hwnd, DETECTION, 27, 365, 286, 24, t.section);
-    label(hwnd, TRANSITIONS, 322, 365, 286, 24, t.section);
+    label(hwnd, TRANSITIONS, 336, 365, 277, 24, t.section);
     for (row, (id, lid, val)) in [
         (THRESHOLD, PEAK_L, (c.threshold * 100.0).to_string()),
         (ATTACK, ATTACK_L, c.attack_ms.to_string()),
@@ -434,20 +460,24 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     .enumerate()
     {
         let y = 398 + row as i32 * 34;
-        label(hwnd, *lid, 322, y + 4, 185, 24, t.font);
-        edit(hwnd, *id, val, 512, y + 4, 89, 24, t.font);
+        label(hwnd, *lid, 336, y + 4, 185, 24, t.font);
+        edit(hwnd, *id, val, 530, y + 4, 82, 24, t.font);
     }
-    label(hwnd, FILTERS, 27, 523, 580, 24, t.section);
-    button(hwnd, SYS, 27, 549, 583, 34, t.font);
-    label(hwnd, IGNORE_L, 27, 590, 583, 22, t.small);
-    edit(hwnd, IGNORE, &list(&c.ignore), 36, 618, 567, 25, t.font);
-    label(hwnd, ONLY_L, 27, 651, 583, 22, t.small);
-    edit(hwnd, ONLY, &list(&c.only), 36, 679, 567, 25, t.font);
-    button(hwnd, APPLY, 22, 726, 190, 40, t.font);
-    button(hwnd, HIDE, 224, 726, 190, 40, t.font);
-    button(hwnd, EXIT, 426, 726, 190, 40, t.font);
-    label(hwnd, FOOTNOTE, 24, 774, 590, 33, t.small);
+    label(hwnd, WARN_TITLE, 29, 524, 582, 22, t.section);
+    label(hwnd, WARN_DETAIL, 29, 550, 582, 34, t.small);
+    label(hwnd, FILTERS, 27, 605, 580, 24, t.section);
+    button(hwnd, SYS, 27, 631, 583, 34, t.font);
+    label(hwnd, IGNORE_L, 27, 672, 583, 22, t.small);
+    edit(hwnd, IGNORE, &list(&c.ignore), 36, 700, 567, 25, t.font);
+    label(hwnd, ONLY_L, 27, 733, 583, 22, t.small);
+    edit(hwnd, ONLY, &list(&c.only), 36, 761, 567, 25, t.font);
+    button(hwnd, APPLY, 22, 808, 190, 40, t.font);
+    button(hwnd, HIDE, 224, 808, 190, 40, t.font);
+    button(hwnd, EXIT, 426, 808, 190, 40, t.font);
     translate(hwnd, ui);
+    ui.ready.set(true);
+    refresh_validation(hwnd, ui, None);
+    install_tooltips(hwnd, ui);
 }
 unsafe fn round(dc: HDC, r: RECT, fill: COLORREF, border: COLORREF, radius: i32) {
     let brush = CreateSolidBrush(fill);
@@ -481,19 +511,48 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
     let _ = GetClientRect(hwnd, &mut client);
     FillRect(dc, &client, ui.theme.bg);
     round(dc, layout_rect(16, 76, 624, 137), CARD, BORDER, 12);
-    round(dc, layout_rect(23, 88, 31, 130), GREEN, GREEN, 6);
+    smooth_pill(dc, layout_rect(23, 86, 31, 127), GREEN, CARD);
     round(dc, layout_rect(16, 144, 624, 257), CARD, BORDER, 12);
     round(dc, layout_rect(16, 267, 624, 347), CARD, BORDER, 12);
     round(dc, layout_rect(16, 358, 315, 508), CARD, BORDER, 12);
-    round(dc, layout_rect(320, 358, 624, 508), CARD, BORDER, 12);
-    round(dc, layout_rect(16, 516, 624, 716), CARD, BORDER, 12);
+    round(dc, layout_rect(325, 358, 624, 508), CARD, BORDER, 12);
+    let issue = ui
+        .selected_issue
+        .get()
+        .map(|i| ui.issues.get()[i])
+        .unwrap_or(Issue::Fine);
+    let (fill, edge) = match issue {
+        Issue::Fine => (CARD, BORDER),
+        Issue::Caution => (AMBER_BG, AMBER),
+        Issue::Invalid => (RED_BG, RED),
+    };
+    round(dc, layout_rect(16, 516, 624, 590), fill, edge, 12);
+    round(dc, layout_rect(16, 598, 624, 798), CARD, BORDER, 12);
     for row in 0..3 {
         let y = 398 + row * 34;
-        round(dc, layout_rect(215, y, 308, y + 31), FIELD, BORDER, 7);
-        round(dc, layout_rect(506, y, 607, y + 31), FIELD, BORDER, 7);
+        let issues = ui.issues.get();
+        let color = |issue| match issue {
+            Issue::Fine => BORDER,
+            Issue::Caution => AMBER,
+            Issue::Invalid => RED,
+        };
+        round(
+            dc,
+            layout_rect(215, y, 308, y + 31),
+            FIELD,
+            color(issues[row as usize]),
+            7,
+        );
+        round(
+            dc,
+            layout_rect(524, y, 617, y + 31),
+            FIELD,
+            color(issues[row as usize + 3]),
+            7,
+        );
     }
-    round(dc, layout_rect(27, 613, 611, 646), FIELD, BORDER, 7);
-    round(dc, layout_rect(27, 674, 611, 707), FIELD, BORDER, 7);
+    round(dc, layout_rect(27, 695, 611, 728), FIELD, BORDER, 7);
+    round(dc, layout_rect(27, 756, 611, 789), FIELD, BORDER, 7);
     let _ = EndPaint(hwnd, &ps);
 }
 unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
@@ -528,30 +587,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
         FillRect(dc, &r, ui.theme.card);
         let right = r.right - 9;
         let cy = (r.top + r.bottom) / 2;
-        let switch = rect(right - 43, cy - 11, right, cy + 11);
-        round(
-            dc,
-            switch,
-            if on { GREEN } else { FIELD },
-            if on {
-                GREEN
-            } else {
-                if focus {
-                    GREEN
-                } else {
-                    SUB
-                }
-            },
-            22,
-        );
-        let cx = if on { right - 12 } else { right - 31 };
-        round(
-            dc,
-            rect(cx - 7, cy - 7, cx + 7, cy + 7),
-            if on { DEEP } else { SUB },
-            if on { DEEP } else { SUB },
-            14,
-        );
+        smooth_switch(dc, right - 43, cy - 11, on, focus);
         if focus {
             round(
                 dc,
@@ -661,6 +697,13 @@ unsafe fn message(hwnd: HWND, txt: &str, style: MESSAGEBOX_STYLE) {
     let _ = MessageBoxW(Some(hwnd), PCWSTR(b.as_ptr()), w!("Hushify"), style);
 }
 unsafe fn apply(hwnd: HWND, ui: &Ui) {
+    refresh_validation(hwnd, ui, None);
+    if let Some(i) = ui.issues.get().iter().position(|v| *v == Issue::Invalid) {
+        if let Some(h) = item(hwnd, NUM_IDS[i]) {
+            let _ = SetFocus(Some(h));
+        }
+        return;
+    }
     let lang = ui.lang.get();
     let mut cfg = ui.state.lock().unwrap().config.clone();
     fn int(s: &str, min: u64, max: u64) -> Option<u64> {
@@ -748,6 +791,8 @@ unsafe fn change_lang(hwnd: HWND, ui: &Ui, lang: Lang) {
             );
         }
         translate(hwnd, ui);
+        refresh_validation(hwnd, ui, ui.selected_issue.get());
+        install_tooltips(hwnd, ui);
         if ui.tray.get() {
             remove_tray(hwnd);
             add_tray(hwnd, ui);
@@ -775,33 +820,43 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let h = HWND(lp.0 as *mut _);
             let id = GetDlgCtrlID(h);
             let field = msg == WM_CTLCOLOREDIT;
-            let root = matches!(id, HEADER | TAG | FOOTNOTE);
-            let bk = if field {
-                FIELD
+            let root = matches!(id, HEADER | TAG);
+            let banner = matches!(id, WARN_TITLE | WARN_DETAIL);
+            let issue = ui
+                .selected_issue
+                .get()
+                .map(|i| ui.issues.get()[i])
+                .unwrap_or(Issue::Fine);
+            let (bk, brush) = if field {
+                (FIELD, ui.theme.field)
             } else if root {
-                BG
+                (BG, ui.theme.bg)
+            } else if banner {
+                match issue {
+                    Issue::Fine => (CARD, ui.theme.card),
+                    Issue::Caution => (AMBER_BG, ui.theme.amber),
+                    Issue::Invalid => (RED_BG, ui.theme.red),
+                }
             } else {
-                CARD
+                (CARD, ui.theme.card)
             };
-            SetTextColor(
-                dc,
-                if matches!(id, TAG | STATUS_DETAIL | FOOTNOTE | IGNORE_L | ONLY_L) {
-                    SUB
-                } else {
-                    FG
-                },
-            );
+            let fg = if id == WARN_TITLE {
+                match issue {
+                    Issue::Fine => GREEN,
+                    Issue::Caution => AMBER,
+                    Issue::Invalid => RED,
+                }
+            } else if matches!(id, TAG | STATUS_DETAIL | IGNORE_L | ONLY_L) {
+                SUB
+            } else {
+                FG
+            };
+            SetTextColor(dc, fg);
             SetBkColor(dc, bk);
             if !field {
                 SetBkMode(dc, TRANSPARENT);
             }
-            LRESULT(if field {
-                ui.theme.field.0
-            } else if root {
-                ui.theme.bg.0
-            } else {
-                ui.theme.card.0
-            } as isize)
+            LRESULT(brush.0 as isize)
         }
         WM_DRAWITEM => {
             if lp.0 != 0 {
@@ -842,6 +897,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_COMMAND => {
             let id = (wp.0 & 0xffff) as i32;
+            let notice = ((wp.0 >> 16) & 0xffff) as u32;
+            if let Some(i) = NUM_IDS.iter().position(|v| *v == id) {
+                if notice == EN_CHANGE || notice == EN_SETFOCUS {
+                    refresh_validation(hwnd, ui, Some(i));
+                }
+                return LRESULT(0);
+            }
             match id {
                 APPLY => apply(hwnd, ui),
                 EXIT => {
@@ -879,6 +941,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     for id in [FADE_PAUSE, FADE_ONLY, PAUSE_ONLY] {
                         redraw(hwnd, id);
                     }
+                    refresh_validation(hwnd, ui, None);
                 }
                 _ => {}
             }
@@ -897,6 +960,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            ui.ready.set(false);
+            ui.tooltip.borrow_mut().take();
             let _ = SetEvent(ui.stop);
             remove_tray(hwnd);
             let _ = KillTimer(Some(hwnd), TIMER);
@@ -981,12 +1046,12 @@ pub fn run() {
             return;
         }
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut frame = rect(0, 0, 640, layout_y(810));
+        let mut frame = rect(0, 0, 640, layout_y(860));
         let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE(0));
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 0.3.0"),
+            w!("Hushify 0.3.1"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -1014,6 +1079,11 @@ pub fn run() {
             &corner as *const _ as *const std::ffi::c_void,
             std::mem::size_of_val(&corner) as u32,
         );
+        let common = INITCOMMONCONTROLSEX {
+            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_WIN95_CLASSES,
+        };
+        let _ = InitCommonControlsEx(&common);
         let mut ui = Box::new(Ui {
             state: state.clone(),
             dir: dir.clone(),
@@ -1029,6 +1099,10 @@ pub fn run() {
             system: Cell::new(config.ignore_system),
             mode: Cell::new(config.mode),
             theme: Theme::new(),
+            ready: Cell::new(false),
+            issues: Cell::new([Issue::Fine; 6]),
+            selected_issue: Cell::new(None),
+            tooltip: RefCell::new(None),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&mut *ui as *mut Ui) as isize);
         build(hwnd, &ui, &config);
@@ -1052,4 +1126,278 @@ pub fn run() {
         let _ = worker.join();
         let _ = CloseHandle(event);
     }
+}
+
+// Native tooltip text is backed by stable heap storage for the lifetime of the tooltip.
+struct Tooltip {
+    hwnd: HWND,
+    _text: Vec<Box<[u16]>>,
+}
+impl Drop for Tooltip {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
+    ui.tooltip.borrow_mut().take();
+    let Ok(tip) = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        TOOLTIPS_CLASSW,
+        PCWSTR::null(),
+        WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        Some(hwnd),
+        None,
+        None,
+        None,
+    ) else {
+        return;
+    };
+    let _ = SetWindowTheme(tip, w!(""), w!(""));
+    SendMessageW(tip, TTM_SETTIPBKCOLOR, Some(WPARAM(CARD.0 as usize)), None);
+    SendMessageW(tip, TTM_SETTIPTEXTCOLOR, Some(WPARAM(FG.0 as usize)), None);
+    SendMessageW(
+        tip,
+        WM_SETFONT,
+        Some(WPARAM(ui.theme.font.0 as usize)),
+        Some(LPARAM(1)),
+    );
+    SendMessageW(tip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(350)));
+    SendMessageW(
+        tip,
+        TTM_SETDELAYTIME,
+        Some(WPARAM(TTDT_INITIAL as usize)),
+        Some(LPARAM(430)),
+    );
+    SendMessageW(
+        tip,
+        TTM_SETDELAYTIME,
+        Some(WPARAM(TTDT_AUTOPOP as usize)),
+        Some(LPARAM(15000)),
+    );
+    let l = ui.lang.get();
+    let tips:&[(&[i32],&str,&str)]=&[
+        (&[ENABLE],"Automatically gives other applications priority over Spotify. Turn off to stop monitoring and restore sound.","Автоматически отдаёт приоритет звуку других приложений. Выключение остановит мониторинг и восстановит звук."),
+        (&[AUTOSTART],"Starts Hushify hidden in the tray when you sign in to Windows. Apply saves this choice.","Запускает Hushify в трее при входе в Windows. Нажмите «Применить», чтобы сохранить выбор."),
+        (&[AUTOPLAY],"On the next launch, tries to open Spotify and play its last track. Waits for quiet if automatic priority is enabled. Does not choose a playlist.","При следующем запуске попробует открыть Spotify и продолжить последний трек. При включённом приоритете дождётся тишины. Не выбирает плейлист."),
+        (&[FADE_PAUSE],"Fades Spotify down smoothly, then pauses it. After quiet, resumes only if Hushify paused it, and fades back in.","Плавно снижает громкость, затем ставит Spotify на паузу. После тишины возобновляет только свою паузу и плавно возвращает звук."),
+        (&[FADE_ONLY],"Reduces Spotify to the remaining-volume percentage without pausing. 0% means fully silent.","Снижает громкость Spotify до указанного остатка без паузы. 0% означает полное приглушение."),
+        (&[PAUSE_ONLY],"Pauses Spotify immediately once competing audio is detected. No volume fade.","Ставит Spotify на паузу сразу после обнаружения другого звука. Без плавного затухания."),
+        (&[THRESHOLD,PEAK_L],"Minimum audio peak to count an app as audible. A smaller value detects quieter sounds; 0% detects any nonzero peak. Try 0.5–1%.","Минимальный пик звука, при котором приложение считается слышимым. Меньший порог реагирует на более тихие звуки; 0% — любой ненулевой сигнал. Попробуйте 0,5–1%."),
+        (&[ATTACK,ATTACK_L],"Competing audio must remain audible this long before Spotify is interrupted. 0 ms reacts immediately. Try 200–300 ms.","Сколько времени другой звук должен быть слышен перед приглушением Spotify. 0 мс — мгновенная реакция. Попробуйте 200–300 мс."),
+        (&[RELEASE,RELEASE_L],"Wait this long after other audio becomes quiet before restoring Spotify. 0 ms resumes at the first quiet sample. Try 800–1500 ms.","Время тишины перед восстановлением Spotify. 0 мс — возврат при первом тихом отсчёте. Попробуйте 800–1500 мс."),
+        (&[FADE_OUT,OUT_L],"Time to decrease Spotify volume before a pause or while ducking. 0 ms is abrupt; 200–500 ms is smooth.","Время снижения громкости до паузы или при приглушении. 0 мс — резкое затухание; 200–500 мс — плавное."),
+        (&[FADE_IN,IN_L],"Time to return Spotify to its original volume after the other app stops. 0 ms is immediate; try 200–650 ms.","Время возврата Spotify к исходной громкости после тишины. 0 мс — мгновенно; попробуйте 200–650 мс."),
+        (&[PERCENT,PCT_L],"Only for Fade only mode. Percentage of Spotify's original volume while other audio plays: 0% silent, 100% unchanged.","Только режим «Только затухание». Процент от исходной громкости Spotify при другом звуке: 0% — тишина, 100% — без изменения."),
+        (&[SYS],"Ignores Windows system-sound sessions such as system notifications. Some apps play notifications in their own sessions; add those apps to the ignore list if needed.","Игнорирует системные аудиосессии Windows. Некоторые приложения проигрывают уведомления сами — при необходимости добавьте их в исключения."),
+        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Enter executable names from Last trigger, separated by commas, e.g. frame-rust.exe, discord.exe. Ignore takes precedence over Only these apps.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую, например frame-rust.exe, discord.exe. Исключения имеют приоритет."),
+        (&[ONLY,ONLY_L],"If filled, only listed executable names may interrupt Spotify. Leave blank to allow all apps except the ignore list.","Если заполнено, Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
+        (&[APPLY],"Saves your settings. Autoplay runs on the next launch, not when this button is clicked.","Сохраняет настройки. Автовоспроизведение сработает при следующем запуске, а не при нажатии этой кнопки."),
+        (&[HIDE],"Hides this window; Hushify keeps monitoring in the tray.","Скрывает окно; Hushify продолжает работу в системном трее."),
+        (&[EXIT],"Stops Hushify and restores its own changes to Spotify volume and playback.","Завершает Hushify и восстанавливает внесённые им изменения громкости и воспроизведения."),
+    ];
+    let mut storage = Vec::new();
+    for (ids, en, ru) in tips {
+        for &id in *ids {
+            if let Some(h) = item(hwnd, id) {
+                let mut text = wide(l.text(en, ru)).into_boxed_slice();
+                let info = TTTOOLINFOW {
+                    cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                    uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+                    hwnd,
+                    uId: h.0 as usize,
+                    lpszText: PWSTR(text.as_mut_ptr()),
+                    ..Default::default()
+                };
+                if SendMessageW(
+                    tip,
+                    TTM_ADDTOOLW,
+                    None,
+                    Some(LPARAM(&info as *const _ as isize)),
+                )
+                .0 != 0
+                {
+                    storage.push(text);
+                }
+            }
+        }
+    }
+    ui.tooltip.replace(Some(Tooltip {
+        hwnd: tip,
+        _text: storage,
+    }));
+}
+unsafe fn refresh_validation(hwnd: HWND, ui: &Ui, preferred: Option<usize>) {
+    if !ui.ready.get() {
+        return;
+    }
+    let mut issues = [Issue::Fine; 6];
+    for (i, id) in NUM_IDS.iter().enumerate() {
+        issues[i] = FIELDS[i].check(&read(hwnd, *id));
+    }
+    if ui.mode.get() != Mode::FadeOnly && issues[5] == Issue::Caution {
+        issues[5] = Issue::Fine;
+    }
+    let selected = choose(issues, preferred);
+    ui.issues.set(issues);
+    ui.selected_issue.set(selected);
+    let lang = ui.lang.get();
+    if let Some(i) = selected {
+        let issue = issues[i];
+        let heading = match issue {
+            Issue::Invalid => lang.text("Invalid value", "Недопустимое значение"),
+            Issue::Caution => lang.text("Not recommended", "Не рекомендуется"),
+            Issue::Fine => "",
+        };
+        put(
+            hwnd,
+            WARN_TITLE,
+            &format!("{heading}: {}", FIELDS[i].name(lang)),
+        );
+        put(hwnd, WARN_DETAIL, FIELDS[i].detail(issue, lang));
+    } else {
+        put(
+            hwnd,
+            WARN_TITLE,
+            lang.text("Settings ready", "Настройки в норме"),
+        );
+        put(hwnd,WARN_DETAIL,lang.text("Hover over a setting to see what it does. Click Apply to save.","Наведите на любую настройку, чтобы узнать, как она работает. Нажмите «Применить» для сохранения."));
+    }
+    let area = layout_rect(16, 358, 624, 590);
+    let _ = InvalidateRect(Some(hwnd), Some(&area), false);
+    redraw(hwnd, WARN_TITLE);
+    redraw(hwnd, WARN_DETAIL);
+}
+
+// 4x supersampling of the tiny switch only (under 4 KB of pixels).
+// No graphics engine, GPU resources or new DLL; the background is painted opaque.
+unsafe fn smooth_switch(dc: HDC, left: i32, top: i32, on: bool, focus: bool) {
+    const W: usize = 43;
+    const H: usize = 22;
+    const N: usize = 4;
+    let mut pixels = [0u32; W * H];
+    let track = if on { GREEN } else { FIELD };
+    let outline = if on || focus {
+        GREEN
+    } else {
+        rgb(135, 143, 139)
+    };
+    let knob = if on { DEEP } else { SUB };
+    let center = if on { 31.5 } else { 11.5 };
+    for y in 0..H {
+        for x in 0..W {
+            let mut sum = [0u32; 3];
+            for sy in 0..N {
+                for sx in 0..N {
+                    let px = x as f32 + (sx as f32 + 0.5) / N as f32;
+                    let py = y as f32 + (sy as f32 + 0.5) / N as f32;
+                    let dx = px - px.clamp(11.0, 32.0);
+                    let dy = py - 11.0;
+                    let dist = dx * dx + dy * dy;
+                    let kx = px - center;
+                    let ky = dy;
+                    let color = if kx * kx + ky * ky <= 7.1 * 7.1 {
+                        knob
+                    } else if dist <= 10.05 * 10.05 {
+                        track
+                    } else if dist <= 11.0 * 11.0 {
+                        outline
+                    } else {
+                        CARD
+                    };
+                    let c = color.0;
+                    sum[0] += c & 255;
+                    sum[1] += (c >> 8) & 255;
+                    sum[2] += (c >> 16) & 255;
+                }
+            }
+            let samples = (N * N) as u32;
+            let r = sum[0] / samples;
+            let g = sum[1] / samples;
+            let b = sum[2] / samples;
+            pixels[y * W + x] = (r << 16) | (g << 8) | b;
+        }
+    }
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: W as i32,
+        biHeight: -(H as i32),
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        ..Default::default()
+    };
+    let _ = StretchDIBits(
+        dc,
+        left,
+        top,
+        W as i32,
+        H as i32,
+        0,
+        0,
+        W as i32,
+        H as i32,
+        Some(pixels.as_ptr().cast()),
+        &info,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
+}
+
+unsafe fn smooth_pill(dc: HDC, r: RECT, fill: COLORREF, bg: COLORREF) {
+    let w = (r.right - r.left).max(1) as usize;
+    let h = (r.bottom - r.top).max(1) as usize;
+    let radius = (w.min(h) as f32) * 0.5;
+    let mut px = vec![0u32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut count = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let xx = x as f32 + (sx as f32 + 0.5) * 0.25;
+                    let yy = y as f32 + (sy as f32 + 0.5) * 0.25;
+                    let dx = xx - xx.clamp(radius, w as f32 - radius);
+                    let dy = yy - yy.clamp(radius, h as f32 - radius);
+                    if dx * dx + dy * dy <= radius * radius {
+                        count += 1;
+                    }
+                }
+            }
+            let mix = |shift: u32| {
+                (((fill.0 >> shift) & 255) * count + ((bg.0 >> shift) & 255) * (16 - count)) / 16
+            };
+            px[y * w + x] = (mix(0) << 16) | (mix(8) << 8) | mix(16);
+        }
+    }
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w as i32,
+        biHeight: -(h as i32),
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        ..Default::default()
+    };
+    let _ = StretchDIBits(
+        dc,
+        r.left,
+        r.top,
+        w as i32,
+        h as i32,
+        0,
+        0,
+        w as i32,
+        h as i32,
+        Some(px.as_ptr().cast()),
+        &info,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
 }

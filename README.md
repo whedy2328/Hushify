@@ -5,7 +5,7 @@ network calls, audio recording, Spotify login, admin privileges or extra runtime
 
 ## Download
 
-[Hushify v0.3.0 for Windows x64](dist/Hushify-v0.3.0-Windows-x64.zip)
+[Hushify v0.3.1 for Windows x64](dist/Hushify-v0.3.1-Windows-x64.zip)
 
 **Updating:** exit the old version from its tray icon or via `stop.cmd`. Unzip the
 new archive into the same folder; it contains `settings.example.ini` instead of
@@ -15,6 +15,8 @@ replacing your existing `settings.ini`. Launch `hushify.exe`. The app is unsigne
 
 - Windows 11-inspired dark native settings window, custom icon and notification-area tray.
 - English/Russian switch in the header; language choice is saved separately.
+- Hover over any control or numeric label for a bilingual explanation. Live amber warnings advise against extreme values without blocking them; red warnings identify invalid input before Apply.
+- Aligned cards and supersampled switch/indicator edges without a graphics engine.
 - Optional one-shot Spotify auto-play at Hushify startup (off by default).
 - Close or Hide to tray keeps audio monitoring running. Click the tray icon to open
   settings; right-click and choose Exit to restore the audio and stop.
@@ -99,9 +101,11 @@ Hushify автоматически снижает громкость Spotify п�
 - **Автовоспроизведение:** включите отдельный переключатель и нажмите
   «Применить». При следующем запуске Hushify попробует открыть Spotify и
   продолжить последний доступный трек; эта функция выключена по умолчанию.
+- **Подсказки:** наведите указатель на поле, название параметра или переключатель. Жёлтое предупреждение советует подходящее значение; красное означает недопустимый ввод.
 - **Нулевые значения:** 0 мс = без задержки, 0% чувствительности = любой
   ненулевой сигнал. Для комфортного прослушивания рекомендуются ненулевые
   значения, например 0,5–1% и ожидание тишины 800–1500 мс.
 - **Фильтры:** если звук приглушается неожиданно, проверьте последнее
   срабатывание в панели состояния или Hushify.log и добавьте приложение
   в исключения.
+
