@@ -4,6 +4,9 @@
 
 Utilitar Windows nativ și ușor, scris în Rust, care pune automat Spotify pe pauză când altă aplicație redă sunet și îl reia când se face liniște. Interfață compactă, filtre, tray, traduceri și EcoQoS. Fără conturi, telemetrie sau componente de rulare suplimentare.
 
+> [!NOTE]
+> **Proiect realizat prin vibe coding cu AI.** Hushify a fost conceput, coordonat și testat de [whedy2328](https://github.com/whedy2328) și dezvoltat cu ajutorul **ChatGPT**.
+
 ## Descărcare
 
 [Hushify v1.0.0 pentru Windows x64](../dist/hushify.exe) (Windows 10/11)

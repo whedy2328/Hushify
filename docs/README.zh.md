@@ -4,6 +4,9 @@
 
 使用 Rust 编写的轻量原生 Windows 工具：其他应用播放声音时自动暂停 Spotify，安静后恢复播放。紧凑界面、应用筛选、系统托盘、多语言和 EcoQoS。无需账户、遥测或额外运行时。
 
+> [!NOTE]
+> **由 AI 辅助的 Vibe Coding 项目。** Hushify 由 [whedy2328](https://github.com/whedy2328) 构思、指导和测试，并借助 **ChatGPT** 开发完成。
+
 ## 下载
 
 [Hushify v1.0.0 Windows x64](../dist/hushify.exe)（Windows 10/11）

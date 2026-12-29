@@ -4,6 +4,9 @@
 
 Rust で書かれた軽量なネイティブ Windows ユーティリティです。他のアプリが音声を再生すると Spotify を一時停止し、静かになると再開します。コンパクトな UI、アプリフィルター、トレイ、多言語対応、EcoQoS。アカウント、テレメトリー、追加ランタイムは不要です。
 
+> [!NOTE]
+> **AI を活用したバイブコーディングプロジェクト。** Hushify は [whedy2328](https://github.com/whedy2328) が企画、指揮、テストを行い、**ChatGPT** の支援で開発されました。
+
 ## ダウンロード
 
 [Hushify v1.0.0 Windows x64 版](../dist/hushify.exe)（Windows 10/11）

@@ -4,6 +4,9 @@
 
 Rust ile yazılmış hafif, yerel Windows aracı: başka bir uygulama ses çaldığında Spotify'ı otomatik duraklatır, sessizlikte sürdürür. Kompakt arayüz, uygulama filtreleri, sistem tepsisi, çoklu dil ve EcoQoS. Hesap, telemetri veya ek çalışma zamanı yoktur.
 
+> [!NOTE]
+> **Yapay zekâ ile vibe coding projesi.** Hushify, [whedy2328](https://github.com/whedy2328) tarafından tasarlanmış, yönlendirilmiş ve test edilmiş, **ChatGPT** yardımıyla geliştirilmiştir.
+
 ## İndir
 
 [Windows x64 için Hushify v1.0.0](../dist/hushify.exe) (Windows 10/11)

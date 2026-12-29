@@ -4,6 +4,9 @@
 
 Utilitário Windows nativo e leve em Rust que pausa o Spotify quando outro aplicativo reproduz áudio e retoma quando há silêncio. Interface compacta, filtros, bandeja, idiomas e EcoQoS. Sem contas, telemetria ou ambientes de execução adicionais.
 
+> [!NOTE]
+> **Projeto criado com vibe coding e IA.** Hushify foi concebido, orientado e testado por [whedy2328](https://github.com/whedy2328) e desenvolvido com a ajuda do **ChatGPT**.
+
 ## Baixar
 
 [Hushify v1.0.0 para Windows x64](../dist/hushify.exe) (Windows 10/11)
