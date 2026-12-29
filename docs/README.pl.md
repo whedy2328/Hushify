@@ -17,7 +17,7 @@ Ikona i tłumaczenia są wbudowane w EXE. Pliki ustawień powstają podczas zapi
 - **Automatyczna pauza:** Hushify automatycznie wstrzymuje Spotify, ignoruje dźwięki systemowe Windows i wznawia tylko własną pauzę.
 - **Autostart:** Hushify może uruchamiać się w zasobniku. Autoodtwarzanie czeka na uruchomione Spotify; ustaw autostart Spotify osobno.
 - **Filtry:** nazwy EXE oddzielone przecinkami. Wykluczenia mają pierwszeństwo; pusta lista zezwoleń dopuszcza pozostałe aplikacje. Szare przykłady nie są regułami.
-- **Częste przerwy:** trzy pauzy z powodu jednej aplikacji w sekundę wyświetlają dialog na wierzchu. Ty decydujesz o wykluczeniu.
+- **Częste przerwy:** Cztery szybkie pauzy spowodowane przez tę samą aplikację od razu wyświetlają dialog na wierzchu. Okno wykrywania dopasowuje się do opóźnień. Aplikacja jest tymczasowo ignorowana do decyzji; stałe wykluczenie wymaga zgody.
 - **Język:** przy pierwszym uruchomieniu wykrywa język Windows, z angielskim jako rezerwą. Oba okna oferują 14 języków i zapisują wybór.
 - **Zakończ:** Zakończ przez okno lub zasobnik. Jeśli zamykanie do zasobnika jest włączone, X ukrywa okno; w przeciwnym razie kończy Hushify.
 - **Motyw:** interfejs i menu języka automatycznie dostosowują się do jasnego lub ciemnego trybu aplikacji Windows.

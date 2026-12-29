@@ -17,7 +17,7 @@ Simge ve çeviriler EXE dosyasına gömülüdür. Ayar dosyaları tercihler kayd
 - **Otomatik duraklatma:** Hushify Spotify'ı otomatik olarak duraklatır, Windows sistem seslerini yok sayar ve yalnız kendi duraklatmasını sürdürür.
 - **Başlangıç:** Hushify gizli başlayabilir. Otomatik oynatma zaten açık Spotify'ı bekler; Spotify'ın kendi başlangıç ayarını ayrıca yapılandırın.
 - **Filtreler:** EXE adlarını virgülle ayırın. Hariç tutma önceliklidir; boş izin listesi diğer uygulamaları kabul eder. Gri örnekler kural değildir.
-- **Sık kesintiler:** bir uygulamanın bir saniyedeki üç duraklatması ön planda iletişim kutusu açar. Hariç tutmaya siz karar verirsiniz.
+- **Sık kesintiler:** Aynı uygulamadan gelen dört hızlı duraklama hemen ön planda bir iletişim kutusu açar. Algılama aralığı gecikme ayarlarına uyarlanır. Karar verene kadar uygulama geçici olarak yok sayılır; onaysız kalıcı hariç tutma yapılmaz.
 - **Dil:** ilk açılışta Windows dili algılanır; desteklenmiyorsa İngilizce kullanılır. İki pencerede de 14 dil bulunur ve seçim kaydedilir.
 - **Çıkış:** Pencere veya tepsiden çıkın. Tepsiye küçültme açıksa X pencereyi gizler; kapalıysa Hushify'ı sonlandırır.
 - **Tema:** arayüz ve dil menüsü Windows uygulamalarının açık veya koyu temasını otomatik olarak izler.

@@ -17,7 +17,7 @@ El icono y las traducciones están integrados en el EXE. Los archivos de configu
 - **Pausa automática:** Hushify pausa Spotify automáticamente, ignora los sonidos del sistema Windows y reanuda solo su propia pausa; Spotify gestiona las transiciones.
 - **Inicio:** Hushify puede iniciarse oculto. La reproducción automática espera Spotify ya abierto; configura por separado el inicio de Spotify.
 - **Filtros:** nombres EXE separados por comas. Las exclusiones tienen prioridad; una lista de permitidos vacía admite las demás apps. Los ejemplos grises no son reglas.
-- **Interrupciones frecuentes:** tres pausas de una misma app en un segundo abren un diálogo en primer plano. Tú decides si excluirla.
+- **Interrupciones frecuentes:** Cuatro pausas rápidas de la misma aplicación abren de inmediato un diálogo en primer plano. La ventana de detección se adapta a las demoras. La app se ignora temporalmente mientras decides; no se añade una exclusión permanente sin permiso.
 - **Idioma:** se detecta el idioma de Windows al iniciar por primera vez, con inglés como alternativa. Ambas ventanas ofrecen 14 idiomas y guardan la elección.
 - **Salir:** Desde la ventana o bandeja. Si Cerrar a la bandeja está activado, X oculta la ventana; de lo contrario, sale de Hushify.
 - **Tema:** la interfaz y el menú de idiomas siguen automáticamente el modo claro u oscuro de las aplicaciones de Windows.

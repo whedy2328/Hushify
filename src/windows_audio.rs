@@ -14,7 +14,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as MediaManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
 };
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     eRender, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2,
@@ -25,8 +25,10 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows_future::{AsyncStatus, IAsyncOperation};
 
+pub const NOTICE_READY: u32 = WM_APP + 12;
 pub struct Shared {
     pub config: Config,
     pub revision: u64,
@@ -107,12 +109,18 @@ struct Snapshot {
     spotify_count: usize,
     audible_spotify: bool,
     competitor: Option<(String, f32)>,
+    mixed_sources: bool,
 }
-unsafe fn scan(managers: &[IAudioSessionManager2], cfg: &Config) -> Option<Snapshot> {
+unsafe fn scan(
+    managers: &[IAudioSessionManager2],
+    cfg: &Config,
+    pending_app: Option<&str>,
+) -> Option<Snapshot> {
     let mut result = Snapshot {
         spotify_count: 0,
         audible_spotify: false,
         competitor: None,
+        mixed_sources: false,
     };
     let mut names = HashMap::<u32, Option<String>>::new();
     let mut valid = 0;
@@ -180,6 +188,7 @@ unsafe fn scan(managers: &[IAudioSessionManager2], cfg: &Config) -> Option<Snaps
                 || system
                 || label.is_empty()
                 || matches!(label, "hushify.exe" | "audiodg.exe")
+                || pending_app == Some(label)
                 || !cfg.allows(label)
                 || !active
                 || !volume.GetMute().is_ok_and(|v| !v.as_bool())
@@ -191,14 +200,21 @@ unsafe fn scan(managers: &[IAudioSessionManager2], cfg: &Config) -> Option<Snaps
                 .cast::<IAudioMeterInformation>()
                 .and_then(|v| v.GetPeakValue())
             {
-                if peak > 0.0
-                    && peak >= cfg.detection_peak()
-                    && result
+                if peak > 0.0 && peak >= cfg.detection_peak() {
+                    if result
+                        .competitor
+                        .as_ref()
+                        .is_some_and(|(previous, _)| previous != label)
+                    {
+                        result.mixed_sources = true;
+                    }
+                    if result
                         .competitor
                         .as_ref()
                         .is_none_or(|(_, prev)| peak > *prev)
-                {
-                    result.competitor = Some((label.to_string(), peak));
+                    {
+                        result.competitor = Some((label.to_string(), peak));
+                    }
                 }
             }
         }
@@ -437,19 +453,24 @@ fn enable_efficiency(dir: &Path) {
         log(dir,&format!("Efficiency mode: EcoQoS request={}, verified={}, low priority request={}, verified={}.",eco_result.is_ok(),eco_confirmed,priority_result.is_ok(),GetPriorityClass(process)==IDLE_PRIORITY_CLASS.0),false);
     }
 }
-pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf) {
+pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf, notify_hwnd: usize) {
     log(
         &dir,
         "Hushify v1.0.0 starting. Local audio meters and targeted media controls only.",
         true,
     );
     enable_efficiency(&dir);
-    if let Err(e) = unsafe { worker_inner(&state, &stop, &dir) } {
+    if let Err(e) = unsafe { worker_inner(&state, &stop, &dir, notify_hwnd) } {
         log(&dir, &format!("Audio backend error: {e}"), false);
         set_status(&state, format!("Audio backend error: {e}"));
     }
 }
-unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<()> {
+unsafe fn worker_inner(
+    state: &State,
+    stop: &AtomicBool,
+    dir: &Path,
+    notify_hwnd: usize,
+) -> Result<()> {
     RoInitialize(RO_INIT_MULTITHREADED)?;
     let _com = Com;
     let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -473,6 +494,7 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
     let mut repeat = RepeatGuard::default();
     let mut original_source: Option<String> = None;
     let mut mixed = false;
+    let mut previous_pending: Option<String> = None;
     while !stop.load(Ordering::Acquire) {
         let now = clock.elapsed().as_millis() as u64;
         let changed = state
@@ -505,8 +527,24 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             sources = managers(&devices).unwrap_or_default();
             last_refresh = now.max(1);
         }
-        if let Some(snapshot) = scan(&sources, &cfg) {
+        let pending_app = state
+            .lock()
+            .ok()
+            .and_then(|s| s.notice.as_ref().map(|n| n.app.clone()));
+        let pending_started = pending_app.is_some() && pending_app != previous_pending;
+        previous_pending = pending_app.clone();
+        if let Some(snapshot) = scan(&sources, &cfg, pending_app.as_deref()) {
             healthy = true;
+            // While the question is open, skip only the suspect app. If nothing else
+            // is audible, release our pause immediately rather than chattering.
+            if pending_started && snapshot.competitor.is_none() {
+                gate = DetectionGate::default();
+                busy = false;
+                original_source = None;
+                mixed = false;
+                last_logged.clear();
+                pause.resume();
+            }
             spotify_count = snapshot.spotify_count;
             let before_busy = busy;
             audible = snapshot.competitor.is_some();
@@ -515,8 +553,11 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 last_trigger = format!("{name} ({:.2}%)", peak * 100.0);
                 if busy && !before_busy {
                     original_source = Some(name.clone());
-                    mixed = false;
-                } else if busy && original_source.as_ref().is_some_and(|s| s != name) {
+                    mixed = snapshot.mixed_sources;
+                } else if busy
+                    && (snapshot.mixed_sources
+                        || original_source.as_ref().is_some_and(|s| s != name))
+                {
                     mixed = true;
                     repeat.reset();
                 }
@@ -551,15 +592,30 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                         if let Some(app) = original_source.as_deref() {
                             let now = clock.elapsed().as_millis() as u64;
                             let can_offer = state.lock().is_ok_and(|s| s.notice.is_none());
-                            if let Some(n) = repeat.record_pause(app, now, can_offer) {
+                            if let Some(n) = repeat.record_pause(
+                                app,
+                                now,
+                                cfg.min_sound_ms,
+                                cfg.quiet_ms,
+                                can_offer,
+                            ) {
                                 if let Ok(mut s) = state.lock() {
                                     if s.notice.is_none() {
-                                        log(dir,&format!("Three quick pauses attributed to {}; asking about exclusion.",n.app),false);
+                                        log(dir,&format!("{} quick pauses in {} ms attributed to {}; asking about exclusion.",n.cycles,n.elapsed_ms,n.app),false);
                                         s.notice = Some(n);
+                                        // Wake the UI immediately; the backup timer remains for state updates.
+                                        let _ = PostMessageW(
+                                            Some(HWND(notify_hwnd as *mut _)),
+                                            NOTICE_READY,
+                                            WPARAM(0),
+                                            LPARAM(0),
+                                        );
                                     }
                                 }
                             }
                         }
+                    } else {
+                        repeat.reset();
                     }
                     log(dir, "Paused Spotify through Windows media controls.", false);
                 } else {

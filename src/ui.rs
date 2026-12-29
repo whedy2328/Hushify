@@ -1400,6 +1400,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             LRESULT(1)
         }
+        windows_audio::NOTICE_READY => {
+            update_status(hwnd, ui, true);
+            LRESULT(0)
+        }
         WM_TIMER => {
             if WaitForSingleObject(ui.stop, 0) == WAIT_OBJECT_0 {
                 let _ = DestroyWindow(hwnd);
@@ -1640,7 +1644,8 @@ pub fn run() {
         }
         let worker = std::thread::spawn({
             let stopped = stopped.clone();
-            move || windows_audio::worker(state, stopped, dir)
+            let notify_hwnd = hwnd.0 as usize;
+            move || windows_audio::worker(state, stopped, dir, notify_hwnd)
         });
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -1893,6 +1898,11 @@ unsafe fn smooth_pill(dc: HDC, r: RECT, fill: COLORREF, bg: COLORREF) {
     );
 }
 // A single foreground modal question per suggested app. Do not select Yes by default.
+fn notice_summary(lang: Lang, n: &Notice) -> String {
+    lang.text("{count} pauses in {time} s.", "{count} паузы за {time} с.")
+        .replace("{count}", &n.cycles.to_string())
+        .replace("{time}", &format!("{:.1}", n.elapsed_ms as f64 / 1000.0))
+}
 unsafe fn present_question(hwnd: HWND, ui: &Ui, n: &Notice) {
     if ui.question_open.replace(true) {
         return;
@@ -1920,11 +1930,12 @@ unsafe fn present_question(hwnd: HWND, ui: &Ui, n: &Notice) {
     let answer = custom_prompt(hwnd, ui, n).unwrap_or_else(|| {
         let title = wide(lang.text("Frequent pauses", "Частые паузы"));
         let body = wide(&format!(
-            "{}\n\n{}\n\n{}",
+            "{}\n\n{}\n{}\n\n{}",
             n.app,
+            notice_summary(lang, n),
             lang.text(
-                "Three pauses within one second.",
-                "Три паузы за одну секунду."
+                "Temporarily ignored until you decide.",
+                "Временно игнорируется до вашего ответа."
             ),
             lang.text(
                 "Add this application to the exclusion list?",
@@ -2015,9 +2026,8 @@ unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
                 hwnd,
                 STATUS_DETAIL,
                 &format!(
-                    "{} {}. {}",
-                    n.cycles,
-                    lang.text("pauses in 1 s", "паузы за 1 с"),
+                    "{} {}",
+                    notice_summary(lang, n),
                     lang.text("Exclude?", "Исключить?")
                 ),
             );
@@ -2097,19 +2107,16 @@ unsafe fn translate_prompt(hwnd: HWND, p: &Prompt) {
         l.text("Frequent pauses", "Частые прерывания"),
     );
     put(hwnd, PROMPT_APP, &p.notice.app);
-    put(
-        hwnd,
-        PROMPT_COUNT,
-        l.text(
-            "Three pauses within one second.",
-            "Три паузы за одну секунду.",
-        ),
-    );
+    put(hwnd, PROMPT_COUNT, &notice_summary(l, &p.notice));
     put(
         hwnd,
         PROMPT_QUESTION,
         &format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
+            l.text(
+                "Temporarily ignored until you decide.",
+                "Временно игнорируется до вашего ответа."
+            ),
             l.text(
                 "Add this application to the exclusion list?",
                 "Добавить приложение в исключения?"
@@ -2143,7 +2150,7 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
             FillRect(dc, &client, ui.theme.bg());
-            round(dc, layout_rect(16, 60, 414, 264), card(), border(), 12);
+            round(dc, layout_rect(16, 60, 414, 301), card(), border(), 12);
             smooth_pill(dc, layout_rect(23, 72, 30, 96), amber(), card());
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
@@ -2223,7 +2230,7 @@ unsafe fn custom_prompt(owner: HWND, ui: &Ui, notice: &Notice) -> Option<bool> {
     let _ = RegisterClassW(&wc);
     let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
     let ex = WS_EX_TOPMOST | WS_EX_DLGMODALFRAME;
-    let mut frame = rect(0, 0, 430, layout_y(273));
+    let mut frame = rect(0, 0, 430, layout_y(310));
     let _ = AdjustWindowRectEx(&mut frame, style, false, ex);
     let width = frame.right - frame.left;
     let height = frame.bottom - frame.top;
@@ -2275,9 +2282,9 @@ unsafe fn custom_prompt(owner: HWND, ui: &Ui, notice: &Notice) -> Option<bool> {
     label(hwnd, PROMPT_TITLE, 38, 70, 363, 24, t.section);
     label(hwnd, PROMPT_APP, 27, 100, 375, 23, t.section);
     label(hwnd, PROMPT_COUNT, 27, 126, 375, 21, t.small);
-    label(hwnd, PROMPT_QUESTION, 27, 151, 375, 60, t.font);
-    button(hwnd, ACCEPT_NOTICE, 27, 222, 182, 34, t.font);
-    button(hwnd, DISMISS_NOTICE, 220, 222, 182, 34, t.font);
+    label(hwnd, PROMPT_QUESTION, 27, 151, 375, 96, t.font);
+    button(hwnd, ACCEPT_NOTICE, 27, 259, 182, 34, t.font);
+    button(hwnd, DISMISS_NOTICE, 220, 259, 182, 34, t.font);
     translate_prompt(hwnd, &prompt);
     let _ = EnableWindow(owner, false);
     let _ = ShowWindow(hwnd, SW_SHOW);

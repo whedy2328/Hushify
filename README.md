@@ -17,7 +17,7 @@ The EXE is self-contained; the icon and translations are embedded. Settings file
 - **Automatic pause:** Hushify automatically pauses local Spotify while it runs, ignores Windows system sounds, and resumes only a pause it initiated. Spotify handles its own audio transitions.
 - **Startup:** optionally start Hushify hidden in the Windows tray. Enable automatic Spotify playback separately; Hushify waits for the already-running Spotify app and does not launch it. Configure Spotify's own autostart in Spotify.
 - **Filters:** enter executable names separated by commas. The ignore list takes precedence; an empty allowlist permits all other apps. Gray examples are not rules.
-- **Frequent interruptions:** three pauses of the same app within one second open a topmost confirmation dialog; choose whether to add the app to exclusions. No automatic exclusions.
+- **Frequent interruptions:** Four rapid pauses caused by the same app open a topmost confirmation dialog immediately. The detection window adapts to timing settings. That app is temporarily ignored while you decide; no permanent exclusion is added without approval.
 - **Language:** detected from the Windows interface language at first launch, with English fallback. The language menu in both windows supports 14 languages; manual choices are saved.
 - **Quit:** Use Exit in the window or tray. With Close to tray enabled, X hides the window; otherwise X exits Hushify.
 - **Theme:** the interface and language menu automatically follow the Windows app light/dark setting.

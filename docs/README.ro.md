@@ -17,7 +17,7 @@ Pictograma și traducerile sunt încorporate în EXE. Fișierele de configurare 
 - **Pauză automată:** Hushify pune Spotify automat în pauză, ignoră sunetele de sistem Windows și reia doar pauzele inițiate de el.
 - **Pornire:** opțional, Hushify pornește ascuns. Redarea automată așteaptă Spotify deja pornit; configurează separat pornirea Spotify.
 - **Filtre:** nume EXE separate prin virgule. Excluderile au prioritate, o listă de permisiuni goală permite restul aplicațiilor. Exemplele gri nu sunt reguli.
-- **Întreruperi frecvente:** trei pauze ale aceleiași aplicații într-o secundă afișează un dialog deasupra ferestrelor. Alegi dacă o excluzi.
+- **Întreruperi frecvente:** Patru pauze rapide ale aceleiași aplicații deschid imediat un dialog deasupra ferestrelor. Intervalul de detectare se adaptează întârzierilor. Aplicația este ignorată temporar până la decizie; excluderea permanentă necesită acordul.
 - **Limbă:** la prima pornire este detectată limba Windows, cu engleza ca rezervă. Ambele ferestre oferă 14 limbi și rețin alegerea manuală.
 - **Ieșire:** Ieșire din fereastră sau tray. Dacă minimizarea în tray la închidere este activă, X ascunde fereastra; altfel închide Hushify.
 - **Temă:** interfața și meniul de limbă urmează automat tema luminoasă sau întunecată a aplicațiilor Windows.

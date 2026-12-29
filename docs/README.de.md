@@ -17,7 +17,7 @@ Symbol und Übersetzungen sind in die EXE eingebettet. Einstellungsdateien werde
 - **Automatische Pause:** Hushify pausiert Spotify automatisch, ignoriert Windows-Systemtöne und setzt nur eigene Pausen fort; Spotify steuert die Audioübergänge.
 - **Autostart:** Hushify kann verborgen starten. Autoplay wartet auf bereits gestartetes Spotify; dessen Autostart separat einrichten.
 - **Filter:** EXE-Namen durch Kommas trennen. Ausnahmen haben Vorrang. Eine leere Erlaubnisliste lässt alle übrigen Apps zu. Graue Beispiele sind keine Regeln.
-- **Häufige Unterbrechungen:** Drei Pausen derselben App in einer Sekunde öffnen einen Dialog im Vordergrund. Du entscheidest über das Ausschließen.
+- **Häufige Unterbrechungen:** Vier schnelle Pausen derselben App öffnen sofort einen Dialog im Vordergrund. Das Prüfintervall passt sich den Verzögerungen an. Bis zur Entscheidung wird die App vorübergehend ignoriert; ein dauerhafter Ausschluss erfordert Zustimmung.
 - **Sprache:** Beim ersten Start wird die Windows-Sprache gewählt, sonst Englisch als Ersatz. Beide Fenster bieten 14 Sprachen und speichern die Auswahl.
 - **Beenden:** Über Fenster oder Infobereich beenden. Ist „Beim Schließen in den Infobereich“ aktiv, blendet X das Fenster aus, sonst beendet X Hushify.
 - **Design:** Oberfläche und Sprachmenü folgen automatisch dem hellen oder dunklen Windows-App-Modus.
