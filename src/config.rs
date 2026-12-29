@@ -12,6 +12,7 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub enabled: bool,
+    pub autoplay: bool,
     pub mode: Mode,
     pub threshold: f32,
     pub poll_ms: u32,
@@ -29,6 +30,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
+            autoplay: false,
             mode: Mode::FadePause,
             threshold: 0.015,
             poll_ms: 120,
@@ -68,6 +70,7 @@ impl Config {
             let v = value.trim();
             match key.trim() {
                 "enabled" => c.enabled = bool_value(v),
+                "autoplay" => c.autoplay = bool_value(v),
                 "mode" => {
                     c.mode = match v {
                         "fade_only" => Mode::FadeOnly,
@@ -81,7 +84,7 @@ impl Config {
                 "threshold" => {
                     if let Ok(n) = v.parse::<f32>() {
                         if n.is_finite() {
-                            c.threshold = n.clamp(0.001, 1.0);
+                            c.threshold = n.clamp(0.0, 1.0);
                         }
                     }
                 }
@@ -97,7 +100,7 @@ impl Config {
                 }
                 "release_ms" => {
                     if let Ok(n) = v.parse::<u64>() {
-                        c.release_ms = n.clamp(100, 60000);
+                        c.release_ms = n.min(60000);
                     }
                 }
                 "fade_out_ms" => {
@@ -126,8 +129,8 @@ impl Config {
             Mode::FadeOnly => "fade_only",
             Mode::PauseOnly => "pause_only",
         };
-        format!("enabled={}\nmode={}\nthreshold={}\npoll_ms={}\nattack_ms={}\nrelease_ms={}\nfade_out_ms={}\nfade_in_ms={}\nduck_percent={}\nignore_system={}\nignore={}\nonly={}\n",
-            self.enabled,mode,self.threshold,self.poll_ms,self.attack_ms,self.release_ms,self.fade_out_ms,self.fade_in_ms,self.duck_percent,self.ignore_system,list(&self.ignore),list(&self.only))
+        format!("enabled={}\nautoplay={}\nmode={}\nthreshold={}\npoll_ms={}\nattack_ms={}\nrelease_ms={}\nfade_out_ms={}\nfade_in_ms={}\nduck_percent={}\nignore_system={}\nignore={}\nonly={}\n",
+            self.enabled,self.autoplay,mode,self.threshold,self.poll_ms,self.attack_ms,self.release_ms,self.fade_out_ms,self.fade_in_ms,self.duck_percent,self.ignore_system,list(&self.ignore),list(&self.only))
     }
     pub fn read(p: &Path) -> Self {
         fs::read_to_string(p)
@@ -149,6 +152,7 @@ mod tests {
         let mut c = Config::default();
         c.only = names("Chrome.exe, Game.exe");
         c.mode = Mode::PauseOnly;
+        c.autoplay = true;
         assert_eq!(c, Config::from_text(&c.to_text()));
     }
     #[test]
@@ -156,6 +160,12 @@ mod tests {
         let c=Config::from_text("threshold=NaN\npoll_ms=0\nduck_percent=200\nignore=chrome.exe\nonly=chrome.exe,game.exe");
         assert_eq!(c.poll_ms, 50);
         assert_eq!(c.duck_percent, 100);
+        let z = Config::from_text(
+            "threshold=0\nattack_ms=0\nrelease_ms=0\nfade_out_ms=0\nfade_in_ms=0\n",
+        );
+        assert_eq!(z.threshold, 0.0);
+        assert_eq!(z.release_ms, 0);
+        assert!(!z.autoplay);
         assert!(!c.allows("chrome.exe"));
         assert!(c.allows("game.exe"));
         assert!(!c.allows("other.exe"));

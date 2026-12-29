@@ -82,6 +82,12 @@ mod tests {
         assert!(!g.update(2300, false));
     }
     #[test]
+    fn zero_delay_releases_on_first_quiet_sample() {
+        let mut g = Gate::new(0, 0);
+        assert!(g.update(0, true));
+        assert!(!g.update(1, false));
+    }
+    #[test]
     fn continued_audio_extends_release() {
         let mut g = Gate::new(0, 1000);
         assert!(g.update(100, true));

@@ -8,6 +8,7 @@ use std::ptr::null;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use windows::core::w;
 use windows::core::{Interface, Result, RuntimeType, PWSTR};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as MediaSession,
@@ -25,6 +26,8 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
 pub struct Shared {
@@ -192,7 +195,8 @@ unsafe fn scan(managers: &[IAudioSessionManager2], cfg: &Config) -> Option<Snaps
                 .cast::<IAudioMeterInformation>()
                 .and_then(|v| v.GetPeakValue())
             {
-                if peak >= cfg.threshold
+                if peak > 0.0
+                    && peak >= cfg.threshold
                     && result
                         .competitor
                         .as_ref()
@@ -401,6 +405,101 @@ impl PauseState {
         *self = Self::new();
     }
 }
+// Optional one-shot startup action: never repeatedly resumes a manual pause.
+struct AutoPlay {
+    pending: bool,
+    next_attempt: u64,
+    launched: bool,
+}
+impl AutoPlay {
+    fn new(enabled: bool) -> Self {
+        Self {
+            pending: enabled,
+            next_attempt: 500,
+            launched: false,
+        }
+    }
+    fn step(
+        &mut self,
+        manager: &mut Option<MediaManager>,
+        now: u64,
+        quiet: bool,
+        allowed: bool,
+        dir: &Path,
+    ) {
+        if !allowed {
+            self.pending = false;
+            return;
+        }
+        if !self.pending {
+            return;
+        }
+        if now >= 60000 {
+            self.pending = false;
+            log(
+                dir,
+                "Autoplay: timed out waiting for Spotify or quiet audio.",
+                false,
+            );
+            return;
+        }
+        if !quiet || now < self.next_attempt {
+            return;
+        }
+        self.next_attempt = now + 1200;
+        if manager.is_none() {
+            *manager = MediaManager::RequestAsync().ok().and_then(wait_async);
+        }
+        if let Some(session) = manager.as_ref().and_then(spotify_media) {
+            match status(&session) {
+                Some(s) if s == Playback::Playing => {
+                    self.pending = false;
+                    log(dir, "Autoplay: Spotify already playing.", false);
+                }
+                Some(s)
+                    if s == Playback::Paused || s == Playback::Stopped || s == Playback::Opened =>
+                {
+                    self.pending = false;
+                    if session.TryPlayAsync().ok().and_then(wait_async) == Some(true) {
+                        log(dir, "Autoplay: resumed Spotify.", false);
+                    } else {
+                        log(
+                            dir,
+                            "Autoplay: Spotify did not accept the play request.",
+                            false,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        } else if !self.launched && now >= 2000 {
+            self.launched = true;
+            let native = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .map(|p| p.join("Spotify").join("Spotify.exe"));
+            let launched = native
+                .filter(|p| p.is_file())
+                .is_some_and(|p| std::process::Command::new(p).spawn().is_ok());
+            if !launched {
+                unsafe {
+                    let _ = ShellExecuteW(
+                        None,
+                        w!("open"),
+                        w!("spotify:"),
+                        w!(""),
+                        w!(""),
+                        SW_SHOWNORMAL,
+                    );
+                }
+            }
+            log(
+                dir,
+                "Autoplay: requested Spotify launch; waiting for media session.",
+                false,
+            );
+        }
+    }
+}
 fn set_status(state: &State, text: String) {
     if let Ok(mut s) = state.lock() {
         if s.status != text {
@@ -411,7 +510,7 @@ fn set_status(state: &State, text: String) {
 pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf) {
     log(
         &dir,
-        "Hushify v0.2.0 starting. Local audio meters only.",
+        "Hushify v0.3.0 starting. Local audio meters only.",
         true,
     );
     if let Err(e) = unsafe { worker_inner(&state, &stop, &dir) } {
@@ -432,6 +531,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
     let mut volumes = Volumes(HashMap::new());
     let mut media = None;
     let mut pause = PauseState::new();
+    let mut autoplay = AutoPlay::new(cfg.autoplay);
+    let mut competing_now = false;
     let clock = Instant::now();
     let mut last_refresh = 0;
     let mut next_scan = 0;
@@ -473,7 +574,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 healthy = true;
                 spotify_count = snapshot.spotify.len();
                 let before_busy = busy;
-                busy = gate.update(now, snapshot.competitor.is_some());
+                competing_now = snapshot.competitor.is_some();
+                busy = gate.update(now, competing_now);
                 if !before_busy && busy {
                     was_audible = snapshot.audible_spotify;
                 }
@@ -500,6 +602,7 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 pause.update_manual(now);
             } else {
                 healthy = false;
+                competing_now = false;
                 busy = false;
                 gate.reset();
                 pause.resume();
@@ -518,6 +621,13 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             gate.reset();
             was_audible = false;
         }
+        autoplay.step(
+            &mut media,
+            now,
+            !cfg.enabled || (healthy && !busy && !competing_now),
+            cfg.autoplay,
+            dir,
+        );
         let override_user = pause.user_override || volumes.manual_override();
         let goal = if busy && !override_user {
             match cfg.mode {

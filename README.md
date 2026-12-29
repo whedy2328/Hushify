@@ -5,21 +5,25 @@ network calls, audio recording, Spotify login, admin privileges or extra runtime
 
 ## Download
 
-[Hushify v0.2.0 for Windows x64](dist/Hushify-v0.2.0-Windows-x64.zip)
+[Hushify v0.3.0 for Windows x64](dist/Hushify-v0.3.0-Windows-x64.zip)
 
-**Updating from 0.1.0:** run the old `stop.cmd` first and unmute Spotify in the
-Windows volume mixer if the old version left it muted. Extract the new archive
-into its own folder; launch `hushify.exe`. The app is unsigned.
+**Updating:** exit the old version from its tray icon or via `stop.cmd`. Unzip the
+new archive into the same folder; it contains `settings.example.ini` instead of
+replacing your existing `settings.ini`. Launch `hushify.exe`. The app is unsigned.
 
 ## Features
 
-- Native, lightweight settings window, with a custom icon and notification-area tray.
+- Windows 11-inspired dark native settings window, custom icon and notification-area tray.
+- English/Russian switch in the header; language choice is saved separately.
+- Optional one-shot Spotify auto-play at Hushify startup (off by default).
 - Close or Hide to tray keeps audio monitoring running. Click the tray icon to open
   settings; right-click and choose Exit to restore the audio and stop.
 - Start with Windows is optional, applied immediately when you click Apply.
 - Three modes: fade out, then pause (default); fade-only / duck; immediate pause.
 - Smooth fade-out and fade-in, configurable remaining volume, minimum sound level,
-  duration before interruption and quiet delay.
+  duration before interruption and quiet delay. Zero is supported for all detection/fade
+  durations and threshold. Zero sensitivity still ignores absolute silence; non-zero
+  settings are recommended to prevent rapid interruptions.
 - Include/ignore lists of process names; system sounds and Frame-Rust helpers are
   ignored by default. Edit the lists for your own apps.
 - Detects desktop Spotify using both the executable and audio session identifiers,
@@ -46,6 +50,14 @@ and updates the running monitor. Enable Start with Windows to add this exact
 executable to the current user's Windows startup registry; uncheck and Apply to
 remove that entry. If you move the folder, re-enable startup from its new path.
 
+Enable Play Spotify on next launch and click Apply to opt in: on the next Hushify
+start it will try to open Spotify and start/resume its last available playback,
+waiting up to one minute if competing audio is active or the media session is not ready.
+This uses Spotify-specific local Windows media controls; it cannot select a new playlist
+or guarantee playback if Spotify has no previous music queue. This is a one-shot action,
+not a forced resume loop. Disable automatic audio priority if you want the startup
+playback without the competing-audio check.
+
 ### Limitations
 
 This operates on local Windows audio sessions (Spotify desktop, not the web player
@@ -69,8 +81,27 @@ cargo test --locked
 cargo build --locked --release
 ```
 
-Copy `target/release/hushify.exe`, `hushify.ico`, `settings.ini` and `stop.cmd`
+Copy `target/release/hushify.exe`, `hushify.ico` and `stop.cmd`
 into a writable folder. If an icon resource compiler is available, the executable
 also has the custom embedded icon. Cross-builds can set `HUSHIFY_WINDRES` to a
 compatible windres executable. The optional GitHub Actions workflow builds and
 tests on Windows; private repositories require manual dispatch to use Actions minutes.
+
+
+## Русский
+
+Hushify автоматически снижает громкость Spotify при появлении звука других
+приложений и при необходимости ставит музыку на паузу. Вверху окна можно
+переключить EN/RU, изменения языка сохраняются автоматически.
+
+- **Обновление:** завершите предыдущую версию через трей или `stop.cmd`, затем
+  распакуйте ZIP в прежнюю папку. Ваш `settings.ini` не будет перезаписан.
+- **Автовоспроизведение:** включите отдельный переключатель и нажмите
+  «Применить». При следующем запуске Hushify попробует открыть Spotify и
+  продолжить последний доступный трек; эта функция выключена по умолчанию.
+- **Нулевые значения:** 0 мс = без задержки, 0% чувствительности = любой
+  ненулевой сигнал. Для комфортного прослушивания рекомендуются ненулевые
+  значения, например 0,5–1% и ожидание тишины 800–1500 мс.
+- **Фильтры:** если звук приглушается неожиданно, проверьте последнее
+  срабатывание в панели состояния или Hushify.log и добавьте приложение
+  в исключения.
