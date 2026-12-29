@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/hushify.svg" width="112" alt="Hushify logo">
+</p>
+
 # Hushify · v1.0.0
 
 [English](../README.md) · Polski
@@ -9,7 +13,7 @@ Lekka, natywna aplikacja Windows napisana w Rust, która automatycznie wstrzymuj
 
 ## Pobierz
 
-[Hushify v1.0.0 dla Windows x64](../dist/hushify.exe) (Windows 10/11)
+[Hushify v1.0.0 dla Windows x64](https://github.com/whedy2328/Hushify/releases/latest) (Windows 10/11)
 
 Pobierz `hushify.exe` do zapisywalnego folderu i uruchom go. Przed aktualizacją zamknij starą wersję z zasobnika i zastąp EXE. Ustawienia zostaną zachowane. EXE nie jest podpisany.
 
@@ -20,6 +24,8 @@ Ikona i tłumaczenia są wbudowane w EXE. Pliki ustawień powstają podczas zapi
 - **Automatyczna pauza:** Hushify automatycznie wstrzymuje Spotify, ignoruje dźwięki systemowe Windows i wznawia tylko własną pauzę.
 - **Autostart:** Hushify może uruchamiać się w zasobniku. Autoodtwarzanie czeka na Spotify bez limitu czasu, również po późniejszym ręcznym uruchomieniu; Hushify sam nie uruchamia Spotify.
 - **Filtry:** nazwy EXE oddzielone przecinkami. Wykluczenia mają pierwszeństwo; pusta lista zezwoleń dopuszcza pozostałe aplikacje. Szare przykłady nie są regułami.
+- **Wybór aplikacji:** kliknij `+` obok filtra, aby wyszukać działające pliki EXE i dodać kilka aplikacji. Można nadal wpisywać nazwy ręcznie; Zastosuj zapisuje wybór.
+- **Reset ustawień:** po potwierdzeniu przywraca wartości domyślne, w tym filtry i autostart, zachowując język i istniejące logi.
 - **Częste przerwy:** Cztery szybkie pauzy spowodowane przez tę samą aplikację od razu wyświetlają dialog na wierzchu. Okno wykrywania dopasowuje się do opóźnień. Aplikacja jest tymczasowo ignorowana do decyzji; stałe wykluczenie wymaga zgody.
 - **Język:** przy pierwszym uruchomieniu wykrywa język Windows, z angielskim jako rezerwą. Oba okna oferują 14 języków i zapisują wybór.
 - **Zakończ:** Zakończ przez okno lub zasobnik. Jeśli zamykanie do zasobnika jest włączone, X ukrywa okno; w przeciwnym razie kończy Hushify.
@@ -33,3 +39,7 @@ Dziennik diagnostyczny jest domyślnie wyłączony. Włącz go w ustawieniach za
 ## Budowanie
 
 Rust stable w Windows: `cargo test --locked` i `cargo build --locked --release`. [Katalog tłumaczeń](../locales/catalog.txt).
+
+## Licencja i prywatność
+
+[Licencja MIT](../LICENSE) · [Prywatność](../PRIVACY.md)

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hushify.svg" width="112" alt="Hushify logo">
+</p>
+
 # Hushify · v1.0.0
 
 **English** · [Русский](docs/README.ru.md) · [Українська](docs/README.uk.md) · [Română](docs/README.ro.md) · [Deutsch](docs/README.de.md) · [Français](docs/README.fr.md) · [Español](docs/README.es.md) · [Italiano](docs/README.it.md) · [Português](docs/README.pt.md) · [Polski](docs/README.pl.md) · [Türkçe](docs/README.tr.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md) · [한국어](docs/README.ko.md)
@@ -9,7 +13,7 @@ Lightweight native Windows utility written in Rust that automatically pauses Spo
 
 ## Download
 
-[Hushify v1.0.0 for Windows x64](dist/hushify.exe) (Windows 10/11)
+[Hushify v1.0.0 for Windows x64](https://github.com/whedy2328/Hushify/releases/latest) (Windows 10/11)
 
 Download `hushify.exe` to a writable folder and run it. For a manual replacement, exit the previous version using its tray menu, then replace the executable. Your settings are preserved. The executable is unsigned.
 
@@ -20,6 +24,8 @@ The EXE is self-contained; the icon and translations are embedded. Settings file
 - **Automatic pause:** Hushify automatically pauses local Spotify while it runs, ignores Windows system sounds, and resumes only a pause it initiated. Spotify handles its own audio transitions.
 - **Startup:** optionally start Hushify hidden in the Windows tray. Enable automatic Spotify playback separately; Hushify waits until Spotify is started (even much later), retries until playback is ready, and never launches Spotify itself. Configure Spotify's own autostart in Spotify.
 - **Filters:** enter executable names separated by commas. The ignore list takes precedence; an empty allowlist permits all other apps. Gray examples are not rules.
+- **Choose apps:** click `+` next to either filter to search running executables and add multiple apps. You can still type names manually; Apply saves your selections.
+- **Reset settings:** restores defaults after confirmation, including app filters and startup options, without deleting existing logs or changing the interface language.
 - **Frequent interruptions:** Four rapid pauses caused by the same app open a topmost confirmation dialog immediately. The detection window adapts to timing settings. That app is temporarily ignored while you decide; no permanent exclusion is added without approval.
 - **Language:** detected from the Windows interface language at first launch, with English fallback. The language menu in both windows supports 14 languages; manual choices are saved.
 - **Quit:** Use Exit in the window or tray. With Close to tray enabled, X hides the window; otherwise X exits Hushify.
@@ -36,3 +42,7 @@ Diagnostic logging is off by default. Enable it in Advanced settings to capture 
 
 On Windows with Rust stable: `cargo test --locked` and `cargo build --locked --release`.
 The [localization catalog](locales/catalog.txt) allows additional translations; keep the language table in `src/i18n.rs` in sync.
+
+## License and privacy
+
+[MIT license](LICENSE) · [Privacy](PRIVACY.md)

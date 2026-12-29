@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/hushify.svg" width="112" alt="Hushify logo">
+</p>
+
 # Hushify · v1.0.0
 
 [English](../README.md) · 简体中文
@@ -9,7 +13,7 @@
 
 ## 下载
 
-[Hushify v1.0.0 Windows x64](../dist/hushify.exe)（Windows 10/11）
+[Hushify v1.0.0 Windows x64](https://github.com/whedy2328/Hushify/releases/latest)（Windows 10/11）
 
 将 `hushify.exe` 下载到可写入的文件夹并运行。更新前通过托盘退出旧版本，再替换 EXE 文件。设置会保留。可执行文件未签名。
 
@@ -20,6 +24,8 @@
 - **自动暂停：** Hushify 自动暂停 Spotify，忽略 Windows 系统声音，并且只恢复自己触发的暂停。
 - **自启动：** Hushify 可隐藏启动。自动播放会无限期等待 Spotify，即使之后手动启动也可以；Hushify 不会自行启动 Spotify。
 - **筛选：** 用逗号分隔 EXE 名称。排除规则优先，允许列表留空时允许其他应用。灰色示例不是规则。
+- **选择应用：** 点击任一筛选框旁的 `+`，即可搜索正在运行的 EXE 并添加多个应用。仍支持手动输入；点击应用保存选择。
+- **重置设置：** 确认后恢复默认设置，包括筛选和自启动选项，保留语言和现有日志。
 - **频繁中断：** 同一应用快速触发四次暂停时，立即弹出置顶确认窗口。检测时间窗口随延迟设置调整。在你决定之前暂时忽略该应用；未经同意不会永久排除。
 - **语言：** 首次启动检测 Windows 界面语言，不支持时使用英语。两个窗口均可选择 14 种语言并保存手动选择。
 - **退出：** 可通过窗口或托盘退出。启用关闭时最小化到托盘，X 隐藏窗口；否则退出 Hushify。
@@ -33,3 +39,7 @@
 ## 构建
 
 Windows 上安装 Rust stable：`cargo test --locked`、`cargo build --locked --release`。[翻译目录](../locales/catalog.txt)。
+
+## 许可证与隐私
+
+[MIT 许可证](../LICENSE) · [隐私](../PRIVACY.md)

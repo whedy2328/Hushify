@@ -1,10 +1,13 @@
-use crate::config::{list, names, parse_delay, parse_sensitivity, sensitivity_text, Config};
+use crate::config::{
+    list, merge_apps, names, parse_delay, parse_sensitivity, search_apps, sensitivity_text, Config,
+};
 use crate::diagnostics::LOG_NAME;
 use crate::i18n::{local_status, Lang, LANGS};
 use crate::repeat_guard::Notice;
 use crate::update::{self, Check, Release};
 use crate::windows_audio::{self, executable_dir, Shared, State};
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -20,6 +23,9 @@ use windows::Win32::Graphics::Dwm::{
     DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{
@@ -58,6 +64,14 @@ const LANGUAGE_POPUP_CLASS: PCWSTR = w!("HushifyLanguagePopup");
 const PROMPT_CLASS: PCWSTR = w!("HushifyPromptWindow");
 const MESSAGE_CLASS: PCWSTR = w!("HushifyMessageWindow");
 const MESSAGE_BODY: i32 = 310;
+const APP_PICKER_CLASS: PCWSTR = w!("HushifyAppPicker");
+const APP_SEARCH: i32 = 311;
+const APP_LIST: i32 = 312;
+const APP_HINT: i32 = 313;
+const APP_EMPTY: i32 = 314;
+const PICK_IGNORE: i32 = 154;
+const PICK_ONLY: i32 = 155;
+const RESET: i32 = 156;
 const PROMPT_TITLE: i32 = 301;
 const PROMPT_APP: i32 = 302;
 const PROMPT_COUNT: i32 = 303;
@@ -82,7 +96,7 @@ const MIN_SOUND: i32 = 146;
 const QUIET: i32 = 147;
 const DIAGNOSTICS: i32 = 148;
 const OPEN_LOG: i32 = 151;
-const ADVANCED_IDS: [i32; 13] = [
+const ADVANCED_IDS: [i32; 16] = [
     DETECTION,
     SENSITIVITY_L,
     MIN_SOUND_L,
@@ -96,9 +110,12 @@ const ADVANCED_IDS: [i32; 13] = [
     ONLY_L,
     DIAGNOSTICS,
     OPEN_LOG,
+    PICK_IGNORE,
+    PICK_ONLY,
+    RESET,
 ];
 const COMPACT_HEIGHT: i32 = 417;
-const EXPANDED_HEIGHT: i32 = 759;
+const EXPANDED_HEIGHT: i32 = 801;
 const IGNORE_L: i32 = 143;
 const ONLY_L: i32 = 144;
 const TIMER: usize = 1;
@@ -475,6 +492,7 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         (QUIET_L, "Resume after quiet (ms)", "Ожидание (мс)"),
         (DIAGNOSTICS, "Diagnostic log", "Журнал диагностики"),
         (OPEN_LOG, "Open log", "Открыть журнал"),
+        (RESET, "Reset settings", "Сбросить настройки"),
         (
             IGNORE_L,
             "Ignore apps (comma-separated .exe names)",
@@ -579,11 +597,16 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     );
     label(hwnd, FILTERS, 27, 523, 416, 24, t.section);
     label(hwnd, IGNORE_L, 27, 549, 416, 22, t.small);
-    edit(hwnd, IGNORE, &list(&c.ignore), 36, 574, 400, 24, t.font);
+    edit(hwnd, IGNORE, &list(&c.ignore), 36, 574, 345, 24, t.font);
+    button(hwnd, PICK_IGNORE, 396, 569, 47, 33, t.font);
+    put(hwnd, PICK_IGNORE, "+");
     label(hwnd, ONLY_L, 27, 605, 416, 22, t.small);
-    edit(hwnd, ONLY, &list(&c.only), 36, 630, 400, 24, t.font);
+    edit(hwnd, ONLY, &list(&c.only), 36, 630, 345, 24, t.font);
+    button(hwnd, PICK_ONLY, 396, 625, 47, 33, t.font);
+    put(hwnd, PICK_ONLY, "+");
     button(hwnd, DIAGNOSTICS, 27, 668, 274, 32, t.font);
     button(hwnd, OPEN_LOG, 312, 668, 130, 32, t.font);
+    button(hwnd, RESET, 20, 708, 430, 35, t.font);
     button(hwnd, APPLY, 20, 366, 138, 39, t.font);
     button(hwnd, HIDE, 166, 366, 138, 39, t.font);
     button(hwnd, EXIT, 312, 366, 138, 39, t.font);
@@ -607,7 +630,7 @@ unsafe fn layout_advanced(hwnd: HWND, ui: &Ui, resize: bool) {
             let _ = ShowWindow(h, if expanded { SW_SHOW } else { SW_HIDE });
         }
     }
-    let y = if expanded { 710 } else { 366 };
+    let y = if expanded { 752 } else { 366 };
     for (id, x) in [(APPLY, 20), (HIDE, 166), (EXIT, 312)] {
         if let Some(h) = item(hwnd, id) {
             let _ = SetWindowPos(
@@ -735,8 +758,8 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
             );
         }
         round(dc, layout_rect(16, 515, 454, 660), card(), border(), 12);
-        round(dc, layout_rect(27, 569, 443, 602), field(), border(), 7);
-        round(dc, layout_rect(27, 625, 443, 658), field(), border(), 7);
+        round(dc, layout_rect(27, 569, 389, 602), field(), border(), 7);
+        round(dc, layout_rect(27, 625, 389, 658), field(), border(), 7);
         round(dc, layout_rect(16, 665, 454, 703), card(), border(), 12);
     }
     let _ = EndPaint(hwnd, &ps);
@@ -801,7 +824,10 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             card()
         };
         let line = if selected || focus { green() } else { border() };
-        let surrounding = if matches!(id, LANG_PICK | UPDATES | ADVANCED | APPLY | HIDE | EXIT) {
+        let surrounding = if matches!(
+            id,
+            LANG_PICK | UPDATES | ADVANCED | APPLY | HIDE | EXIT | RESET
+        ) {
             ui.theme.bg()
         } else {
             ui.theme.card()
@@ -1497,6 +1523,416 @@ unsafe fn poll_update(hwnd: HWND, ui: &Ui) {
         }
     }
 }
+/// Snapshot running executable basenames only when the picker is opened.
+fn running_apps() -> windows::core::Result<Vec<String>> {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut apps = BTreeSet::new();
+        let own = std::env::current_exe().ok().and_then(|p| {
+            p.file_name()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        });
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&n| n == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase();
+                if name.ends_with(".exe")
+                    && !matches!(name.as_str(), "spotify.exe" | "hushify.exe" | "audiodg.exe")
+                    && own.as_deref() != Some(&name)
+                {
+                    apps.insert(name);
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        Ok(apps.into_iter().collect())
+    }
+}
+struct AppPicker<'a> {
+    ui: &'a Ui,
+    all: Vec<String>,
+    visible: RefCell<Vec<String>>,
+    selected: RefCell<HashSet<String>>,
+    accepted: Cell<bool>,
+}
+unsafe fn save_picker_selection(hwnd: HWND, p: &AppPicker<'_>) {
+    if let Some(listbox) = item(hwnd, APP_LIST) {
+        let mut selected = p.selected.borrow_mut();
+        for (index, app) in p.visible.borrow().iter().enumerate() {
+            if SendMessageW(listbox, LB_GETSEL, Some(WPARAM(index)), None).0 > 0 {
+                selected.insert(app.clone());
+            } else {
+                selected.remove(app);
+            }
+        }
+    }
+}
+unsafe fn fill_picker(hwnd: HWND, p: &AppPicker<'_>) {
+    let Some(listbox) = item(hwnd, APP_LIST) else {
+        return;
+    };
+    let visible = search_apps(&p.all, &read(hwnd, APP_SEARCH));
+    SendMessageW(listbox, WM_SETREDRAW, Some(WPARAM(0)), None);
+    SendMessageW(listbox, LB_RESETCONTENT, None, None);
+    let mut added = Vec::new();
+    for app in visible {
+        let name = wide(&app);
+        let index = SendMessageW(
+            listbox,
+            LB_ADDSTRING,
+            None,
+            Some(LPARAM(name.as_ptr() as isize)),
+        )
+        .0;
+        if index >= 0 {
+            if p.selected.borrow().contains(&app) {
+                SendMessageW(listbox, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(index)));
+            }
+            added.push(app);
+        }
+    }
+    let empty = added.is_empty();
+    p.visible.replace(added);
+    SendMessageW(listbox, WM_SETREDRAW, Some(WPARAM(1)), None);
+    let _ = InvalidateRect(Some(listbox), None, true);
+    if let Some(h) = item(hwnd, APP_EMPTY) {
+        let _ = ShowWindow(h, if empty { SW_SHOW } else { SW_HIDE });
+    }
+}
+unsafe extern "system" fn app_picker_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const AppPicker<'_>;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let p = &*ptr;
+    let ui = p.ui;
+    match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            update_window_theme(hwnd);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            let mut r = RECT::default();
+            let _ = GetClientRect(hwnd, &mut r);
+            FillRect(dc, &r, ui.theme.bg());
+            round(dc, layout_rect(16, 57, 404, 381), card(), border(), 12);
+            round(dc, layout_rect(27, 67, 393, 100), field(), border(), 7);
+            round(dc, layout_rect(27, 108, 393, 315), field(), border(), 7);
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            let dc = HDC(wp.0 as *mut _);
+            let id = GetDlgCtrlID(HWND(lp.0 as *mut _));
+            let (bk, brush) = if id == HEADER {
+                (bg(), ui.theme.bg())
+            } else if matches!(id, APP_SEARCH | APP_LIST | APP_EMPTY) {
+                (field(), ui.theme.field())
+            } else {
+                (card(), ui.theme.card())
+            };
+            SetTextColor(
+                dc,
+                if matches!(id, APP_HINT | APP_EMPTY) {
+                    sub()
+                } else {
+                    fg()
+                },
+            );
+            SetBkColor(dc, bk);
+            if msg == WM_CTLCOLORSTATIC {
+                SetBkMode(dc, TRANSPARENT);
+            }
+            LRESULT(brush.0 as isize)
+        }
+        WM_DRAWITEM => {
+            if lp.0 != 0 {
+                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
+            }
+            LRESULT(1)
+        }
+        WM_COMMAND => {
+            let id = (wp.0 & 0xffff) as i32;
+            let notification = ((wp.0 >> 16) & 0xffff) as u32;
+            match id {
+                APP_SEARCH if notification == EN_CHANGE as u32 => {
+                    save_picker_selection(hwnd, p);
+                    fill_picker(hwnd, p);
+                }
+                APP_LIST if notification == LBN_SELCHANGE as u32 => {
+                    save_picker_selection(hwnd, p);
+                }
+                ACCEPT_NOTICE => {
+                    save_picker_selection(hwnd, p);
+                    p.accepted.set(true);
+                    let _ = DestroyWindow(hwnd);
+                }
+                DISMISS_NOTICE | 2 => {
+                    let _ = DestroyWindow(hwnd);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+unsafe fn choose_apps(owner: HWND, ui: &Ui, all: Vec<String>) -> Option<HashSet<String>> {
+    let module = GetModuleHandleW(PCWSTR::null()).ok()?;
+    let instance = HINSTANCE(module.0);
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(app_picker_proc),
+        hInstance: instance,
+        lpszClassName: APP_PICKER_CLASS,
+        hIcon: ui.icon,
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+        ..Default::default()
+    };
+    let _ = RegisterClassW(&wc);
+    let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+    let ex = WS_EX_DLGMODALFRAME;
+    let mut frame = rect(0, 0, 420, layout_y(394));
+    let _ = AdjustWindowRectEx(&mut frame, style, false, ex);
+    let width = frame.right - frame.left;
+    let height = frame.bottom - frame.top;
+    let mut r = RECT::default();
+    let _ = GetWindowRect(owner, &mut r);
+    let mut monitor = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let work = if GetMonitorInfoW(
+        MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+        &mut monitor,
+    )
+    .as_bool()
+    {
+        monitor.rcWork
+    } else {
+        r
+    };
+    let x = ((r.left + r.right - width) / 2).clamp(work.left, (work.right - width).max(work.left));
+    let y = ((r.top + r.bottom - height) / 2).clamp(work.top, (work.bottom - height).max(work.top));
+    let hwnd = CreateWindowExW(
+        ex,
+        APP_PICKER_CLASS,
+        w!("Hushify"),
+        style,
+        x,
+        y,
+        width,
+        height,
+        Some(owner),
+        None,
+        Some(instance),
+        None,
+    )
+    .ok()?;
+    update_window_theme(hwnd);
+    let corner = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        &corner as *const _ as *const std::ffi::c_void,
+        std::mem::size_of_val(&corner) as u32,
+    );
+    let p = Box::new(AppPicker {
+        ui,
+        all,
+        visible: RefCell::new(Vec::new()),
+        selected: RefCell::new(HashSet::new()),
+        accepted: Cell::new(false),
+    });
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&*p as *const AppPicker<'_>) as isize);
+    let l = ui.lang.get();
+    let t = &ui.theme;
+    label(hwnd, HEADER, 22, 10, 377, 38, t.title);
+    put(hwnd, HEADER, l.text("Choose apps", "Выбор приложений"));
+    edit(hwnd, APP_SEARCH, "", 36, 72, 349, 24, t.font);
+    if let Some(h) = item(hwnd, APP_SEARCH) {
+        let hint = wide(l.text("Search .exe", "Поиск .exe"));
+        SendMessageW(
+            h,
+            EM_SETCUEBANNER,
+            Some(WPARAM(1)),
+            Some(LPARAM(hint.as_ptr() as isize)),
+        );
+    }
+    child(
+        hwnd,
+        w!("LISTBOX"),
+        "",
+        WS_TABSTOP
+            | WS_VSCROLL
+            | WINDOW_STYLE((LBS_NOTIFY | LBS_MULTIPLESEL | LBS_NOINTEGRALHEIGHT) as u32),
+        APP_LIST,
+        36,
+        113,
+        349,
+        197,
+        t.font,
+    );
+    label(hwnd, APP_EMPTY, 44, 124, 310, 25, t.small);
+    put(
+        hwnd,
+        APP_EMPTY,
+        l.text("No matching apps", "Нет подходящих приложений"),
+    );
+    label(hwnd, APP_HINT, 35, 319, 350, 19, t.small);
+    put(
+        hwnd,
+        APP_HINT,
+        l.text(
+            "Click to select multiple apps.",
+            "Нажмите, чтобы выбрать несколько приложений.",
+        ),
+    );
+    button(hwnd, ACCEPT_NOTICE, 27, 343, 178, 32, t.font);
+    button(hwnd, DISMISS_NOTICE, 213, 343, 178, 32, t.font);
+    put(
+        hwnd,
+        ACCEPT_NOTICE,
+        l.text("Add selected", "Добавить выбранные"),
+    );
+    put(hwnd, DISMISS_NOTICE, l.text("Cancel", "Отмена"));
+    fill_picker(hwnd, &p);
+    let previous = ui.question_open.replace(true);
+    let _ = EnableWindow(owner, false);
+    let _ = ShowWindow(hwnd, SW_SHOW);
+    let _ = SetForegroundWindow(hwnd);
+    if let Some(h) = item(hwnd, APP_SEARCH) {
+        let _ = SetFocus(Some(h));
+    }
+    let mut msg = MSG::default();
+    while IsWindow(Some(hwnd)).as_bool() {
+        let value = GetMessageW(&mut msg, None, 0, 0).0;
+        if value <= 0 {
+            if value == 0 {
+                PostQuitMessage(msg.wParam.0 as i32);
+            }
+            break;
+        }
+        if msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool()) {
+            if msg.wParam.0 as u16 == VK_ESCAPE.0 {
+                let _ = DestroyWindow(hwnd);
+                continue;
+            }
+            if msg.wParam.0 as u16 == VK_RETURN.0 {
+                if GetDlgCtrlID(GetFocus()) != DISMISS_NOTICE {
+                    save_picker_selection(hwnd, &p);
+                    p.accepted.set(true);
+                }
+                let _ = DestroyWindow(hwnd);
+                continue;
+            }
+        }
+        if !IsDialogMessageW(hwnd, &msg).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if IsWindow(Some(hwnd)).as_bool() {
+        let _ = DestroyWindow(hwnd);
+    }
+    if IsWindow(Some(owner)).as_bool() {
+        let _ = EnableWindow(owner, true);
+        let _ = SetForegroundWindow(owner);
+    }
+    ui.question_open.set(previous);
+    if p.accepted.get() {
+        Some(p.selected.borrow().clone())
+    } else {
+        None
+    }
+}
+unsafe fn pick_filter(hwnd: HWND, ui: &Ui, filter: i32) {
+    match running_apps() {
+        Ok(apps) => {
+            if let Some(chosen) = choose_apps(hwnd, ui, apps) {
+                put(hwnd, filter, &merge_apps(&read(hwnd, filter), chosen));
+            }
+        }
+        Err(_) => {
+            let l = ui.lang.get();
+            message(
+                hwnd,
+                l.text(
+                    "Could not list running apps.",
+                    "Не удалось получить список запущенных приложений.",
+                ),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }
+}
+unsafe fn reset_settings(hwnd: HWND, ui: &Ui) {
+    let l = ui.lang.get();
+    if custom_message(hwnd,ui,l.text("Reset settings","Сброс настроек"),
+        l.text("Restore default settings? Filters, startup and diagnostics will be reset. Your language and existing log files will be kept.",
+            "Восстановить настройки по умолчанию? Фильтры, автозапуск и диагностика будут сброшены. Язык и существующие журналы сохранятся."),
+        DialogTone::Warning,l.text("Reset","Сбросить"),Some(l.text("Cancel","Отмена"))) != Some(true) { return; }
+    let cfg = Config::default();
+    if cfg.save(&ui.dir.join("settings.ini")).is_err() {
+        message(hwnd,l.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
+        return;
+    }
+    let startup_ok = set_startup(false);
+    ui.autostart.set(startup_enabled());
+    ui.autoplay.set(cfg.autoplay);
+    ui.auto_update.set(cfg.auto_update);
+    ui.diagnostics.set(cfg.diagnostics);
+    ui.close_to_tray.set(cfg.close_to_tray);
+    put(hwnd, SENSITIVITY, &sensitivity_text(cfg.sensitivity));
+    put(hwnd, MIN_SOUND, &cfg.min_sound_ms.to_string());
+    put(hwnd, QUIET, &cfg.quiet_ms.to_string());
+    put(hwnd, IGNORE, "");
+    put(hwnd, ONLY, "");
+    {
+        let mut s = ui.state.lock().unwrap();
+        s.config = cfg;
+        s.notice = None;
+        s.revision = s.revision.wrapping_add(1);
+    }
+    ui.last_status.replace(String::new());
+    let _ = InvalidateRect(Some(hwnd), None, true);
+    if !startup_ok {
+        message(
+            hwnd,
+            l.text(
+                "Settings saved, but Windows startup could not be changed.",
+                "Настройки сохранены, но изменить автозапуск Windows не удалось.",
+            ),
+            MB_OK | MB_ICONWARNING,
+        );
+    } else {
+        message(
+            hwnd,
+            l.text(
+                "Default settings restored.",
+                "Настройки по умолчанию восстановлены.",
+            ),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
 unsafe fn invalid_input(hwnd: HWND, ui: &Ui, id: i32) {
     if !ui.advanced.replace(true) {
         layout_advanced(hwnd, ui, true);
@@ -2155,6 +2591,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 CLOSE_TO_TRAY => toggle_close_to_tray(hwnd, ui),
                 DIAGNOSTICS => toggle_diagnostics(hwnd, ui),
                 OPEN_LOG => open_log(hwnd, ui),
+                PICK_IGNORE => pick_filter(hwnd, ui, IGNORE),
+                PICK_ONLY => pick_filter(hwnd, ui, ONLY),
+                RESET => reset_settings(hwnd, ui),
                 ADVANCED => {
                     ui.advanced.set(!ui.advanced.get());
                     layout_advanced(hwnd, ui, true);
@@ -2444,6 +2883,7 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
     let tips:&[(&[i32],&str,&str)]=&[
         (&[CLOSE_TO_TRAY],"When enabled, X hides the window but keeps Hushify running. When disabled, X exits.","Если включено, крестик скрывает окно, но Hushify продолжает работать. Если выключено, крестик завершает программу."),
         (&[ADVANCED],"Show or hide detection timing and application filters.","Показать или скрыть параметры обнаружения и фильтры приложений."),
+        (&[PICK_IGNORE,PICK_ONLY],"Choose from running apps.","Выбрать из запущенных приложений."),
         (&[SENSITIVITY,SENSITIVITY_L],"Minimum audio peak in percent. Smaller values detect quieter sound. Default: 0%.","Минимальный пик звука в процентах. Чем меньше, тем тише звук, на который реагирует программа. По умолчанию: 0%."),
         (&[MIN_SOUND,MIN_SOUND_L],"How long competing audio must be present before pausing Spotify. Default: 0 ms.","Сколько времени должен звучать другой источник перед паузой Spotify. По умолчанию: 0 мс."),
         (&[QUIET,QUIET_L],"How long it must be quiet before resuming the owned Spotify pause. Default: 0 ms.","Сколько должна длиться тишина перед возобновлением Spotify. По умолчанию: 0 мс."),

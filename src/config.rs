@@ -48,6 +48,19 @@ pub fn list(s: &HashSet<String>) -> String {
     v.sort();
     v.join(", ")
 }
+/// Keep existing draft entries while merging names chosen in the running-app picker.
+pub fn merge_apps(draft: &str, chosen: impl IntoIterator<Item = String>) -> String {
+    let mut result = names(draft);
+    result.extend(chosen.into_iter().map(|n| n.to_ascii_lowercase()));
+    list(&result)
+}
+pub fn search_apps(apps: &[String], query: &str) -> Vec<String> {
+    let query = query.trim().to_ascii_lowercase();
+    apps.iter()
+        .filter(|n| n.to_ascii_lowercase().contains(&query))
+        .cloned()
+        .collect()
+}
 fn bool_value(s: &str) -> bool {
     matches!(s.to_ascii_lowercase().as_str(), "true" | "1" | "yes")
 }
@@ -138,6 +151,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_merges_without_losing_manual_entries() {
+        assert_eq!(
+            merge_apps(
+                "ZEN.EXE, custom.exe",
+                ["zen.exe".into(), "Discord.EXE".into()]
+            ),
+            "custom.exe, discord.exe, zen.exe"
+        );
+        let apps = vec!["chrome.exe".into(), "discord.exe".into(), "zen.exe".into()];
+        assert_eq!(search_apps(&apps, " CHROME "), vec!["chrome.exe"]);
+        assert_eq!(search_apps(&apps, ""), apps);
+    }
     #[test]
     fn auto_update_is_opt_in_and_persists() {
         assert!(!Config::default().auto_update);

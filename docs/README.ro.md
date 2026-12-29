@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/hushify.svg" width="112" alt="Hushify logo">
+</p>
+
 # Hushify · v1.0.0
 
 [English](../README.md) · Română
@@ -9,7 +13,7 @@ Utilitar Windows nativ și ușor, scris în Rust, care pune automat Spotify pe p
 
 ## Descărcare
 
-[Hushify v1.0.0 pentru Windows x64](../dist/hushify.exe) (Windows 10/11)
+[Hushify v1.0.0 pentru Windows x64](https://github.com/whedy2328/Hushify/releases/latest) (Windows 10/11)
 
 Descarcă `hushify.exe` într-un dosar inscriptibil și rulează-l. Pentru actualizare, închide versiunea veche din tray și înlocuiește executabilul. Setările sunt păstrate. Executabilul nu este semnat.
 
@@ -20,6 +24,8 @@ Pictograma și traducerile sunt încorporate în EXE. Fișierele de configurare 
 - **Pauză automată:** Hushify pune Spotify automat în pauză, ignoră sunetele de sistem Windows și reia doar pauzele inițiate de el.
 - **Pornire:** opțional, Hushify pornește ascuns. Redarea automată așteaptă Spotify oricât, chiar dacă îl pornești manual mai târziu; Hushify nu lansează Spotify.
 - **Filtre:** nume EXE separate prin virgule. Excluderile au prioritate, o listă de permisiuni goală permite restul aplicațiilor. Exemplele gri nu sunt reguli.
+- **Alegerea aplicațiilor:** apasă `+` lângă un filtru pentru a căuta executabilele active și a adăuga mai multe aplicații. Poți tasta numele manual; Aplică salvează selecția.
+- **Resetare:** după confirmare, revine la valorile implicite, inclusiv filtrele și pornirea, păstrând limba și jurnalele existente.
 - **Întreruperi frecvente:** Patru pauze rapide ale aceleiași aplicații deschid imediat un dialog deasupra ferestrelor. Intervalul de detectare se adaptează întârzierilor. Aplicația este ignorată temporar până la decizie; excluderea permanentă necesită acordul.
 - **Limbă:** la prima pornire este detectată limba Windows, cu engleza ca rezervă. Ambele ferestre oferă 14 limbi și rețin alegerea manuală.
 - **Ieșire:** Ieșire din fereastră sau tray. Dacă minimizarea în tray la închidere este activă, X ascunde fereastra; altfel închide Hushify.
@@ -33,3 +39,7 @@ Jurnalul de diagnostic este implicit dezactivat. Activează-l în setările avan
 ## Compilare
 
 Rust stable pe Windows: `cargo test --locked` și `cargo build --locked --release`. [Catalog de traduceri](../locales/catalog.txt).
+
+## Licență și confidențialitate
+
+[Licență MIT](../LICENSE) · [Confidențialitate](../PRIVACY.md)

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/hushify.svg" width="112" alt="Hushify logo">
+</p>
+
 # Hushify · v1.0.0
 
 [English](../README.md) · Türkçe
@@ -9,7 +13,7 @@ Rust ile yazılmış hafif, yerel Windows aracı: başka bir uygulama ses çald�
 
 ## İndir
 
-[Windows x64 için Hushify v1.0.0](../dist/hushify.exe) (Windows 10/11)
+[Windows x64 için Hushify v1.0.0](https://github.com/whedy2328/Hushify/releases/latest) (Windows 10/11)
 
 `hushify.exe` dosyasını yazılabilir bir klasöre indirip çalıştırın. Güncellemeden önce eski sürümü tepsiden kapatıp EXE dosyasını değiştirin. Ayarlar korunur. EXE imzasızdır.
 
@@ -20,6 +24,8 @@ Simge ve çeviriler EXE dosyasına gömülüdür. Ayar dosyaları tercihler kayd
 - **Otomatik duraklatma:** Hushify Spotify'ı otomatik olarak duraklatır, Windows sistem seslerini yok sayar ve yalnız kendi duraklatmasını sürdürür.
 - **Başlangıç:** Hushify gizli başlayabilir. Otomatik oynatma, Spotify daha sonra elle başlatılsa bile süresiz bekler; Hushify Spotify'ı kendi başlatmaz.
 - **Filtreler:** EXE adlarını virgülle ayırın. Hariç tutma önceliklidir; boş izin listesi diğer uygulamaları kabul eder. Gri örnekler kural değildir.
+- **Uygulama seçimi:** çalışan EXE dosyalarını aramak ve birden fazla uygulama eklemek için filtrenin yanındaki `+` düğmesine tıklayın. Adları elle de girebilirsiniz; Uygula seçimi kaydeder.
+- **Ayarları sıfırlama:** onaydan sonra filtreler ve başlangıç dahil varsayılan ayarlar geri yüklenir; dil ve mevcut günlükler korunur.
 - **Sık kesintiler:** Aynı uygulamadan gelen dört hızlı duraklama hemen ön planda bir iletişim kutusu açar. Algılama aralığı gecikme ayarlarına uyarlanır. Karar verene kadar uygulama geçici olarak yok sayılır; onaysız kalıcı hariç tutma yapılmaz.
 - **Dil:** ilk açılışta Windows dili algılanır; desteklenmiyorsa İngilizce kullanılır. İki pencerede de 14 dil bulunur ve seçim kaydedilir.
 - **Çıkış:** Pencere veya tepsiden çıkın. Tepsiye küçültme açıksa X pencereyi gizler; kapalıysa Hushify'ı sonlandırır.
@@ -33,3 +39,7 @@ Tanılama günlüğü varsayılan olarak kapalıdır. EXE adlarını, ayarları,
 ## Derleme
 
 Windows üzerinde Rust stable: `cargo test --locked` ve `cargo build --locked --release`. [Çeviri kataloğu](../locales/catalog.txt).
+
+## Lisans ve gizlilik
+
+[MIT lisansı](../LICENSE) · [Gizlilik](../PRIVACY.md)
