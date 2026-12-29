@@ -5,7 +5,7 @@ network calls, audio recording, Spotify login, admin privileges or extra runtime
 
 ## Download
 
-[Hushify v0.3.1 for Windows x64](dist/Hushify-v0.3.1-Windows-x64.zip)
+[Hushify v0.3.2 for Windows x64](dist/Hushify-v0.3.2-Windows-x64.zip)
 
 **Updating:** exit the old version from its tray icon or via `stop.cmd`. Unzip the
 new archive into the same folder; it contains `settings.example.ini` instead of
@@ -26,8 +26,7 @@ replacing your existing `settings.ini`. Launch `hushify.exe`. The app is unsigne
   duration before interruption and quiet delay. Zero is supported for all detection/fade
   durations and threshold. Zero sensitivity still ignores absolute silence; non-zero
   settings are recommended to prevent rapid interruptions.
-- Include/ignore lists of process names; system sounds and Frame-Rust helpers are
-  ignored by default. Edit the lists for your own apps.
+- Include/ignore lists of process names; system sounds are ignored by default. Editable application filters begin empty, with gray examples that are not actual rules. Older full wallpaper presets are removed automatically while custom exclusions are preserved.
 - Detects desktop Spotify using both the executable and audio session identifiers,
   and excludes Spotify-related sessions from competing audio detection.
 - Status displays the last competing application. Hushify.log records triggers and
@@ -107,5 +106,6 @@ Hushify автоматически снижает громкость Spotify п�
   значения, например 0,5–1% и ожидание тишины 800–1500 мс.
 - **Фильтры:** если звук приглушается неожиданно, проверьте последнее
   срабатывание в панели состояния или Hushify.log и добавьте приложение
-  в исключения.
+  в исключения. Серые примеры внутри пустых полей — только подсказки, а не реальные правила.
+
 

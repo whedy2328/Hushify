@@ -3,6 +3,7 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets/hushify.rc");
     println!("cargo:rerun-if-changed=hushify.ico");
+    println!("cargo:rerun-if-changed=assets/hushify.manifest");
     println!("cargo:rerun-if-env-changed=HUSHIFY_WINDRES");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

@@ -397,6 +397,28 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
     ] {
         put(hwnd, id, l.text(en, ru));
     }
+    for (id, en, ru) in [
+        (
+            IGNORE,
+            "e.g. explorer.exe, discord.exe",
+            "например, explorer.exe, discord.exe",
+        ),
+        (
+            ONLY,
+            "e.g. zen.exe, chrome.exe",
+            "например, zen.exe, chrome.exe",
+        ),
+    ] {
+        if let Some(h) = item(hwnd, id) {
+            let b = wide(l.text(en, ru));
+            SendMessageW(
+                h,
+                EM_SETCUEBANNER,
+                Some(WPARAM(1)),
+                Some(LPARAM(b.as_ptr() as isize)),
+            );
+        }
+    }
     // Center the whole label-and-switch group, with language-specific width.
     if let Some(h) = item(hwnd, AUTOPLAY) {
         let width = if l == Lang::Ru { 330 } else { 270 };
@@ -1051,7 +1073,7 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 0.3.1"),
+            w!("Hushify 0.3.2"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

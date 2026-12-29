@@ -510,7 +510,7 @@ fn set_status(state: &State, text: String) {
 pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf) {
     log(
         &dir,
-        "Hushify v0.3.1 starting. Local audio meters only.",
+        "Hushify v0.3.2 starting. Local audio meters only.",
         true,
     );
     if let Err(e) = unsafe { worker_inner(&state, &stop, &dir) } {
