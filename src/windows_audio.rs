@@ -1,5 +1,6 @@
 use crate::config::{Config, Mode};
 use crate::policy::{ramp, spotify_identity, volume_matches, Gate};
+use crate::repeat_guard::{Notice, RepeatGuard};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
@@ -34,6 +35,7 @@ pub struct Shared {
     pub config: Config,
     pub revision: u64,
     pub status: String,
+    pub notice: Option<Notice>,
 }
 pub type State = Arc<Mutex<Shared>>;
 pub fn executable_dir() -> PathBuf {
@@ -510,7 +512,7 @@ fn set_status(state: &State, text: String) {
 pub fn worker(state: State, stop: Arc<AtomicBool>, dir: PathBuf) {
     log(
         &dir,
-        "Hushify v0.3.3 starting. Local audio meters only.",
+        "Hushify v0.3.4 starting. Local audio meters only.",
         true,
     );
     if let Err(e) = unsafe { worker_inner(&state, &stop, &dir) } {
@@ -545,6 +547,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
     let mut healthy = false;
     let mut logged_active = false;
     let mut last_logged = String::new();
+    let mut repeat = RepeatGuard::default();
+    let mut episode: Option<(String, u64)> = None;
     while !stop.load(Ordering::Acquire) {
         let now = clock.elapsed().as_millis() as u64;
         let delta = now.saturating_sub(last_tick).min(1000);
@@ -563,6 +567,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             gate = Gate::new(cfg.attack_ms, cfg.release_ms);
             next_scan = 0;
             last_trigger = "none".into();
+            repeat.reset();
+            episode = None;
         }
         if cfg.enabled && (last_refresh == 0 || now.saturating_sub(last_refresh) >= 3000) {
             sources = managers(&devices).unwrap_or_default();
@@ -578,6 +584,29 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 busy = gate.update(now, competing_now);
                 if !before_busy && busy {
                     was_audible = snapshot.audible_spotify;
+                    episode = if snapshot.audible_spotify || gain < 0.999 {
+                        snapshot
+                            .competitor
+                            .as_ref()
+                            .map(|(name, _)| (name.clone(), now))
+                    } else {
+                        None
+                    };
+                    if episode.is_none() {
+                        repeat.reset();
+                    }
+                }
+                if busy
+                    && episode.as_ref().is_some_and(|(app, _)| {
+                        snapshot
+                            .competitor
+                            .as_ref()
+                            .is_some_and(|(name, _)| name != app)
+                    })
+                {
+                    // A mixed episode is not reliable evidence against one app.
+                    episode = None;
+                    repeat.reset();
                 }
                 was_audible |= busy && snapshot.audible_spotify;
                 if let Some((name, peak)) = &snapshot.competitor {
@@ -593,6 +622,17 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                     }
                 }
                 if before_busy && !busy {
+                    if let Some((app, start)) = episode.take() {
+                        let can_offer = state.lock().is_ok_and(|s| s.notice.is_none());
+                        if let Some(notice) = repeat.complete(&app, start, now, can_offer) {
+                            if let Ok(mut s) = state.lock() {
+                                if s.notice.is_none() {
+                                    log(dir,&format!("Repeated short interruptions by {}; asking user about an exclusion.",notice.app),false);
+                                    s.notice = Some(notice);
+                                }
+                            }
+                        }
+                    }
                     log(dir, "Quiet; restoring Spotify.", false);
                     logged_active = false;
                     was_audible = false;
@@ -602,6 +642,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
                 pause.update_manual(now);
             } else {
                 healthy = false;
+                episode = None;
+                repeat.reset();
                 competing_now = false;
                 busy = false;
                 gate.reset();
@@ -612,6 +654,8 @@ unsafe fn worker_inner(state: &State, stop: &AtomicBool, dir: &Path) -> Result<(
             }
         }
         if !cfg.enabled {
+            episode = None;
+            repeat.reset();
             if busy || gain < 0.999 || pause.session.is_some() {
                 pause.resume();
                 volumes.restore();

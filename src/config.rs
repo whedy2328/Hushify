@@ -10,11 +10,6 @@ pub const RECOMMENDED_FADE_OUT_MS: u64 = 150;
 pub const RECOMMENDED_FADE_IN_MS: u64 = 200;
 pub const RECOMMENDED_DUCK_PERCENT: u32 = 0;
 
-// Frame-Rust's audio monitoring worker can otherwise react to the same playback.
-pub fn protected_executable(name: &str) -> bool {
-    name.eq_ignore_ascii_case("frame-tools.exe")
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     FadePause,
@@ -147,7 +142,6 @@ impl Config {
         if !new_ignore_list && LEGACY_PRESET.iter().all(|n| c.ignore.contains(*n)) {
             c.ignore.retain(|n| !LEGACY_PRESET.contains(&n.as_str()));
         }
-        c.ignore.retain(|n| !protected_executable(n));
         c
     }
     pub fn to_text(&self) -> String {
@@ -168,9 +162,7 @@ impl Config {
         fs::write(p, self.to_text())
     }
     pub fn allows(&self, name: &str) -> bool {
-        !protected_executable(name)
-            && !self.ignore.contains(name)
-            && (self.only.is_empty() || self.only.contains(name))
+        !self.ignore.contains(name) && (self.only.is_empty() || self.only.contains(name))
     }
 }
 #[cfg(test)]
@@ -194,19 +186,19 @@ mod tests {
         let mut deliberate = Config::default();
         deliberate.ignore =
             names("frame-rust.exe,frame-tools.exe,frame-worker.exe,frame-rust-worker.exe");
-        let mut expected = deliberate.clone();
-        expected.ignore.remove("frame-tools.exe");
-        assert_eq!(Config::from_text(&deliberate.to_text()), expected);
+        assert_eq!(Config::from_text(&deliberate.to_text()), deliberate);
         assert!(Config::default().ignore.is_empty());
     }
     #[test]
-    fn recommended_profile_matches_example_and_protected_process_never_triggers() {
+    fn recommended_profile_matches_example_and_frame_tools_is_user_controlled() {
         let c = Config::default();
         assert_eq!(c, Config::from_text(include_str!("../settings.ini")));
-        assert!(!c.allows("frame-tools.exe"));
-        assert!(!c.allows("FRAME-TOOLS.EXE"));
+        assert!(c.allows("frame-tools.exe"));
+        assert!(c.allows("FRAME-TOOLS.EXE"));
         assert!(c.allows("frame-rust.exe"));
         let c = Config::from_text("ignore_list_version=2\nonly=frame-tools.exe\nignore=");
+        assert!(c.allows("frame-tools.exe"));
+        let c = Config::from_text("ignore_list_version=2\nignore=frame-tools.exe");
         assert!(!c.allows("frame-tools.exe"));
     }
     #[test]

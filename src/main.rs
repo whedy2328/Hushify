@@ -3,6 +3,7 @@
 mod config;
 mod i18n;
 mod policy;
+mod repeat_guard;
 #[cfg(windows)]
 mod ui;
 mod validation;

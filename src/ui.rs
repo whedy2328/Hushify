@@ -1,5 +1,6 @@
-use crate::config::{list, names, protected_executable, Config, Mode, RECOMMENDED_POLL_MS};
+use crate::config::{list, names, Config, Mode, RECOMMENDED_POLL_MS};
 use crate::i18n::{local_status, Lang};
+use crate::repeat_guard::Notice;
 use crate::validation::{choose, Issue, FIELDS};
 use crate::windows_audio::{self, executable_dir, Shared, State};
 use std::cell::{Cell, RefCell};
@@ -24,7 +25,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 const CLASS: PCWSTR = w!("HushifySettingsWindow");
@@ -46,6 +48,8 @@ const SYS: i32 = 111;
 const STATUS: i32 = 112;
 const APPLY: i32 = 113;
 const DEFAULTS: i32 = 148;
+const ACCEPT_NOTICE: i32 = 149;
+const DISMISS_NOTICE: i32 = 150;
 const EXIT: i32 = 114;
 const OPEN: i32 = 115;
 const HIDE: i32 = 116;
@@ -226,6 +230,8 @@ struct Ui {
     tray: Cell<bool>,
     taskbar: u32,
     last_status: RefCell<String>,
+    last_notice: Cell<Option<u64>>,
+    notified: Cell<Option<u64>>,
     lang: Cell<Lang>,
     enabled: Cell<bool>,
     autostart: Cell<bool>,
@@ -393,6 +399,8 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
         ),
         (APPLY, "Apply", "Применить"),
         (DEFAULTS, "Defaults", "По умолчанию"),
+        (ACCEPT_NOTICE, "Exclude", "Исключить"),
+        (DISMISS_NOTICE, "Not now", "Не сейчас"),
         (HIDE, "Hide to tray", "Свернуть"),
         (EXIT, "Exit", "Выход"),
         (EN, "EN", "EN"),
@@ -435,15 +443,7 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
-    let status = ui
-        .state
-        .lock()
-        .map(|s| s.status.clone())
-        .unwrap_or_default();
-    let (a, b) = local_status(l, &status);
-    put(hwnd, STATUS, &a);
-    put(hwnd, STATUS_DETAIL, &b);
-    ui.last_status.replace(status);
+    update_status(hwnd, ui, true);
     let _ = InvalidateRect(Some(hwnd), None, true);
 }
 unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
@@ -454,6 +454,8 @@ unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     button(hwnd, RU, 562, 24, 54, 30, t.font);
     label(hwnd, STATUS, 38, 86, 566, 24, t.section);
     label(hwnd, STATUS_DETAIL, 38, 111, 566, 19, t.small);
+    button(hwnd, ACCEPT_NOTICE, 412, 88, 98, 36, t.font);
+    button(hwnd, DISMISS_NOTICE, 516, 88, 98, 36, t.font);
     label(hwnd, GENERAL, 27, 150, 580, 22, t.section);
     button(hwnd, ENABLE, 27, 177, 286, 34, t.font);
     button(hwnd, AUTOSTART, 322, 177, 288, 34, t.font);
@@ -537,7 +539,16 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
     let _ = GetClientRect(hwnd, &mut client);
     FillRect(dc, &client, ui.theme.bg);
     round(dc, layout_rect(16, 76, 624, 137), CARD, BORDER, 12);
-    smooth_pill(dc, layout_rect(23, 86, 31, 127), GREEN, CARD);
+    smooth_pill(
+        dc,
+        layout_rect(23, 86, 31, 127),
+        if ui.last_notice.get().is_some() {
+            AMBER
+        } else {
+            GREEN
+        },
+        CARD,
+    );
     round(dc, layout_rect(16, 144, 624, 257), CARD, BORDER, 12);
     round(dc, layout_rect(16, 267, 624, 347), CARD, BORDER, 12);
     round(dc, layout_rect(16, 358, 315, 508), CARD, BORDER, 12);
@@ -599,7 +610,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
         FADE_PAUSE => ui.mode.get() == Mode::FadePause,
         FADE_ONLY => ui.mode.get() == Mode::FadeOnly,
         PAUSE_ONLY => ui.mode.get() == Mode::PauseOnly,
-        APPLY => true,
+        APPLY | ACCEPT_NOTICE => true,
         _ => false,
     };
     let pushed = (d.itemState.0 & ODS_SELECTED.0) != 0;
@@ -632,7 +643,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
     } else {
-        let bg = if id == APPLY {
+        let bg = if id == APPLY || id == ACCEPT_NOTICE {
             if pushed {
                 rgb(87, 190, 143)
             } else {
@@ -655,7 +666,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
         round(dc, r, bg, line, 8);
         SetTextColor(
             dc,
-            if id == APPLY {
+            if id == APPLY || id == ACCEPT_NOTICE {
                 DEEP
             } else if selected {
                 GREEN
@@ -704,11 +715,31 @@ unsafe fn remove_tray(hwnd: HWND) {
     };
     let _ = Shell_NotifyIconW(NIM_DELETE, &n);
 }
-unsafe fn tray_menu(hwnd: HWND, lang: Lang) {
+unsafe fn tray_menu(hwnd: HWND, ui: &Ui) {
+    let lang = ui.lang.get();
+    let pending = ui.state.lock().ok().and_then(|s| s.notice.clone());
     if let Ok(menu) = CreatePopupMenu() {
         let a = wide(lang.text("Open Hushify", "Открыть Hushify"));
         let b = wide(lang.text("Exit (restore audio)", "Выход (восстановить звук)"));
         let _ = AppendMenuW(menu, MF_STRING, OPEN as usize, PCWSTR(a.as_ptr()));
+        if let Some(n) = pending {
+            let yes = wide(&format!("{} {}", lang.text("Exclude", "Исключить"), n.app));
+            let no = wide(lang.text("Not now", "Не сейчас"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                ACCEPT_NOTICE as usize,
+                PCWSTR(yes.as_ptr()),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                DISMISS_NOTICE as usize,
+                PCWSTR(no.as_ptr()),
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
         let _ = AppendMenuW(menu, MF_STRING, EXIT as usize, PCWSTR(b.as_ptr()));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
@@ -801,7 +832,6 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
     cfg.duck_percent = percent as u32;
     cfg.ignore_system = ui.system.get();
     cfg.ignore = names(&read(hwnd, IGNORE));
-    cfg.ignore.retain(|n| !protected_executable(n));
     put(hwnd, IGNORE, &list(&cfg.ignore));
     if ui.recommended_poll.get() {
         cfg.poll_ms = RECOMMENDED_POLL_MS;
@@ -824,6 +854,12 @@ unsafe fn apply(hwnd: HWND, ui: &Ui) {
     {
         let mut s = ui.state.lock().unwrap();
         if s.config != cfg {
+            if s.notice
+                .as_ref()
+                .is_some_and(|n| !cfg.enabled || !cfg.allows(&n.app))
+            {
+                s.notice = None;
+            }
             s.config = cfg;
             s.revision = s.revision.wrapping_add(1);
         }
@@ -899,7 +935,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             } else {
                 (CARD, ui.theme.card)
             };
-            let fg = if id == WARN_TITLE {
+            let fg = if id == STATUS && ui.last_notice.get().is_some() {
+                AMBER
+            } else if id == WARN_TITLE {
                 match issue {
                     Issue::Fine => GREEN,
                     Issue::Caution => AMBER,
@@ -926,18 +964,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_TIMER => {
             if WaitForSingleObject(ui.stop, 0) == WAIT_OBJECT_0 {
                 let _ = DestroyWindow(hwnd);
-            } else if IsWindowVisible(hwnd).as_bool() {
-                let status = ui
-                    .state
-                    .lock()
-                    .map(|s| s.status.clone())
-                    .unwrap_or_default();
-                if status != *ui.last_status.borrow() {
-                    let (a, b) = local_status(ui.lang.get(), &status);
-                    put(hwnd, STATUS, &a);
-                    put(hwnd, STATUS_DETAIL, &b);
-                    ui.last_status.replace(status);
-                }
+            } else {
+                update_status(hwnd, ui, false);
             }
             LRESULT(0)
         }
@@ -947,10 +975,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         TRAY => {
             let e = lp.0 as u32;
-            if e == WM_LBUTTONUP || e == WM_LBUTTONDBLCLK {
+            if e == WM_LBUTTONUP || e == WM_LBUTTONDBLCLK || e == NIN_BALLOONUSERCLICK {
                 show(hwnd);
             } else if e == WM_RBUTTONUP {
-                tray_menu(hwnd, ui.lang.get());
+                tray_menu(hwnd, ui);
             }
             LRESULT(0)
         }
@@ -966,6 +994,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             match id {
                 APPLY => apply(hwnd, ui),
                 DEFAULTS => reset_defaults(hwnd, ui),
+                ACCEPT_NOTICE => handle_notice(hwnd, ui, true),
+                DISMISS_NOTICE => handle_notice(hwnd, ui, false),
                 EXIT => {
                     let _ = SetEvent(ui.stop);
                     let _ = DestroyWindow(hwnd);
@@ -1085,6 +1115,7 @@ pub fn run() {
             config: config.clone(),
             revision: 0,
             status: "Starting audio monitor...".into(),
+            notice: None,
         }));
         let stopped = Arc::new(AtomicBool::new(false));
         let Ok(module) = GetModuleHandleW(PCWSTR::null()) else {
@@ -1111,7 +1142,7 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 0.3.3"),
+            w!("Hushify 0.3.4"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -1152,6 +1183,8 @@ pub fn run() {
             tray: Cell::new(false),
             taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
             last_status: RefCell::new(String::new()),
+            last_notice: Cell::new(None),
+            notified: Cell::new(None),
             lang: Cell::new(lang),
             enabled: Cell::new(config.enabled),
             autostart: Cell::new(startup_enabled()),
@@ -1256,8 +1289,10 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
         (&[FADE_IN,IN_L],"Time to return Spotify to its original volume after the other app stops. 0 ms is immediate; recommended: 200 ms.","Время возврата Spotify к исходной громкости после тишины. 0 мс — мгновенно; рекомендуется: 200 мс."),
         (&[PERCENT,PCT_L],"Only for Fade only mode. Percentage of Spotify's original volume while other audio plays: 0% silent, 100% unchanged. Recommended: 0%.","Только режим «Только затухание». Процент от исходной громкости Spotify при другом звуке: 0% — тишина, 100% — без изменения. Рекомендуется: 0%."),
         (&[SYS],"Ignores Windows system-sound sessions such as system notifications. Some apps play notifications in their own sessions; add those apps to the ignore list if needed.","Игнорирует системные аудиосессии Windows. Некоторые приложения проигрывают уведомления сами — при необходимости добавьте их в исключения."),
-        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Enter executable names from Last trigger, separated by commas, e.g. frame-rust.exe, discord.exe. Ignore takes precedence over Only these apps. frame-tools.exe is protected automatically.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую, например frame-rust.exe, discord.exe. Исключения имеют приоритет. frame-tools.exe исключён автоматически."),
+        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Enter executable names from Last trigger, separated by commas, e.g. frame-rust.exe, discord.exe. Ignore takes precedence over Only these apps.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую, например frame-rust.exe, discord.exe. Исключения имеют приоритет."),
         (&[ONLY,ONLY_L],"If filled, only listed executable names may interrupt Spotify. Leave blank to allow all apps except the ignore list.","Если заполнено, Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
+        (&[ACCEPT_NOTICE],"Add the frequently interrupting application to your editable exclusion list. Saves only this change.","Добавить приложение с частыми прерываниями в редактируемый список исключений. Сохраняет только это изменение."),
+        (&[DISMISS_NOTICE],"Leave the application allowed. Hushify will not ask again for this app for at least five minutes.","Оставить приложение разрешённым. Hushify не будет повторять вопрос об этом приложении как минимум пять минут."),
         (&[DEFAULTS],"Loads the recommended low-latency values, including the 75 ms sampling interval. Does not change the mode, exclusions, or startup switches. Click Apply to save.","Загружает рекомендованный быстрый профиль, включая интервал опроса 75 мс. Режим, фильтры и автозапуск не меняются. Нажмите «Применить» для сохранения."),
         (&[APPLY],"Saves your settings. Autoplay runs on the next launch, not when this button is clicked.","Сохраняет настройки. Автовоспроизведение сработает при следующем запуске, а не при нажатии этой кнопки."),
         (&[HIDE],"Hides this window; Hushify keeps monitoring in the tray.","Скрывает окно; Hushify продолжает работу в системном трее."),
@@ -1462,4 +1497,145 @@ unsafe fn smooth_pill(dc: HDC, r: RECT, fill: COLORREF, bg: COLORREF) {
         DIB_RGB_COLORS,
         SRCCOPY,
     );
+}
+unsafe fn balloon(hwnd: HWND, lang: Lang, n: &Notice) {
+    let mut info = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    let title = lang.text("Repeated audio interruptions", "Частые прерывания музыки");
+    let body = format!(
+        "{}: {} {}. {}",
+        n.app,
+        n.cycles,
+        lang.text("short cycles", "коротких циклов"),
+        lang.text(
+            "Click to decide whether to exclude this app.",
+            "Нажмите, чтобы решить, исключать ли приложение."
+        )
+    );
+    let t: Vec<u16> = title
+        .encode_utf16()
+        .take(info.szInfoTitle.len() - 1)
+        .collect();
+    let b: Vec<u16> = body.encode_utf16().take(info.szInfo.len() - 1).collect();
+    info.szInfoTitle[..t.len()].copy_from_slice(&t);
+    info.szInfo[..b.len()].copy_from_slice(&b);
+    let _ = Shell_NotifyIconW(NIM_MODIFY, &info);
+}
+
+unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
+    let (status, pending) = {
+        let Ok(s) = ui.state.lock() else { return };
+        (s.status.clone(), s.notice.clone())
+    };
+    let id = pending.as_ref().map(|n| n.id);
+    let visible = IsWindowVisible(hwnd).as_bool();
+    if let Some(n) = &pending {
+        if ui.notified.get() != id {
+            ui.notified.set(id);
+            if !visible && ui.tray.get() {
+                balloon(hwnd, ui.lang.get(), n);
+            }
+        }
+    }
+    let changed = ui.last_notice.get() != id;
+    if force || changed || (visible && status != *ui.last_status.borrow()) {
+        ui.last_notice.set(id);
+        let lang = ui.lang.get();
+        if force || changed {
+            for (id, y, h) in [(STATUS, 86, 24), (STATUS_DETAIL, 111, 19)] {
+                if let Some(c) = item(hwnd, id) {
+                    let _ = SetWindowPos(
+                        c,
+                        None,
+                        38,
+                        layout_y(y),
+                        if pending.is_some() { 365 } else { 566 },
+                        layout_y(h),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            for b in [ACCEPT_NOTICE, DISMISS_NOTICE] {
+                if let Some(control) = item(hwnd, b) {
+                    let _ = ShowWindow(control, if pending.is_some() { SW_SHOW } else { SW_HIDE });
+                }
+            }
+            let area = layout_rect(16, 76, 624, 137);
+            let _ = InvalidateRect(Some(hwnd), Some(&area), false);
+        }
+        if let Some(n) = pending {
+            put(
+                hwnd,
+                STATUS,
+                &format!(
+                    "{}: {}",
+                    lang.text("Frequent triggers", "Частые срабатывания"),
+                    n.app
+                ),
+            );
+            put(
+                hwnd,
+                STATUS_DETAIL,
+                &format!(
+                    "{} {}. {}",
+                    n.cycles,
+                    lang.text("short cycles", "коротких циклов"),
+                    lang.text("Exclude this app?", "Добавить в исключения?")
+                ),
+            );
+        } else {
+            let (a, b) = local_status(lang, &status);
+            put(hwnd, STATUS, &a);
+            put(hwnd, STATUS_DETAIL, &b);
+        }
+        ui.last_status.replace(status);
+    }
+}
+
+unsafe fn handle_notice(hwnd: HWND, ui: &Ui, accept: bool) {
+    let pending = {
+        let Ok(s) = ui.state.lock() else { return };
+        s.notice.clone()
+    };
+    let Some(n) = pending else {
+        return;
+    };
+    if accept {
+        let mut cfg = ui.state.lock().unwrap().config.clone();
+        cfg.ignore.insert(n.app.clone());
+        if cfg.save(&ui.dir.join("settings.ini")).is_err() {
+            message(
+                hwnd,
+                ui.lang.get().text(
+                    "Could not save this exclusion. The application is still allowed.",
+                    "Не удалось сохранить исключение. Приложение по-прежнему разрешено.",
+                ),
+                MB_OK | MB_ICONERROR,
+            );
+            return;
+        }
+        {
+            let mut s = ui.state.lock().unwrap();
+            if s.notice.as_ref().is_some_and(|v| v.id == n.id) {
+                s.config = cfg;
+                s.revision = s.revision.wrapping_add(1);
+                s.notice = None;
+            }
+        }
+        // Keep unsaved user text intact while reflecting only this explicitly accepted addition.
+        let mut draft = names(&read(hwnd, IGNORE));
+        draft.insert(n.app);
+        put(hwnd, IGNORE, &list(&draft));
+    } else if let Ok(mut s) = ui.state.lock() {
+        if s.notice.as_ref().is_some_and(|v| v.id == n.id) {
+            s.notice = None;
+        }
+    }
+    update_status(hwnd, ui, true);
 }
