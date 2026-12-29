@@ -10,6 +10,8 @@ Lightweight native Windows utility written in Rust that automatically pauses Spo
 
 Extract the archive into a writable folder and run `hushify.exe`. To update, exit the previous version using its tray menu, then replace the files. Your settings are preserved. The executable is unsigned.
 
+The ZIP contains only the executable; icons and translations are embedded. Settings files are generated when you save preferences.
+
 ## Usage
 
 - **Automatic pause:** enable it and click Apply. Hushify pauses local Spotify when an allowed app becomes audible and resumes only a pause it initiated. Spotify handles its own audio transitions.

@@ -10,6 +10,8 @@ Utilitaire Windows natif et léger en Rust qui met automatiquement Spotify en pa
 
 Décompressez l'archive dans un dossier accessible en écriture et lancez `hushify.exe`. Pour mettre à jour, quittez l'ancienne version via la zone de notification et remplacez les fichiers. Les réglages sont conservés. L'exécutable n'est pas signé.
 
+Le ZIP contient uniquement l'exécutable ; l'icône et les traductions sont intégrées. Les fichiers de configuration sont créés lors de l'enregistrement.
+
 ## Utilisation
 
 - **Pause automatique :** activez et appliquez. Hushify reprend uniquement ses propres pauses; Spotify gère ses transitions audio.

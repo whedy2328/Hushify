@@ -10,6 +10,8 @@ Lekka, natywna aplikacja Windows napisana w Rust, która automatycznie wstrzymuj
 
 Rozpakuj do zapisywalnego folderu i uruchom `hushify.exe`. Przed aktualizacją zamknij starą wersję z zasobnika i zastąp pliki. Ustawienia zostaną zachowane. EXE nie jest podpisany.
 
+ZIP zawiera tylko plik EXE; ikona i tłumaczenia są wbudowane. Pliki ustawień powstają podczas zapisywania preferencji.
+
 ## Użycie
 
 - **Automatyczna pauza:** włącz i zastosuj. Hushify wznawia tylko własną pauzę; przejściami dźwięku zarządza Spotify.

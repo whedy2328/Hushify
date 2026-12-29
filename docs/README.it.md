@@ -10,6 +10,8 @@ Utility nativa e leggera per Windows, scritta in Rust, che mette Spotify in paus
 
 Estrai l'archivio in una cartella scrivibile e avvia `hushify.exe`. Per aggiornare, chiudi la versione precedente dal tray e sostituisci i file. Le impostazioni restano salvate. L'eseguibile non è firmato.
 
+Lo ZIP contiene solo l'eseguibile; l'icona e le traduzioni sono integrate. I file delle impostazioni vengono creati quando si salvano le preferenze.
+
 ## Uso
 
 - **Pausa automatica:** attiva e applica. Hushify riprende solo la propria pausa; Spotify gestisce le transizioni audio.

@@ -8,8 +8,9 @@ First release of the lightweight, native Windows Spotify auto-pause utility.
 - Efficient local Windows media control, EcoQoS and fixed low-latency detection.
 - Three actual pauses of the same app in one second prompt for an optional exclusion.
 - Topmost dark confirmation dialog with its own language selector; automatic Windows UI language selection and 14 interface translations.
-- Native light and dark themes follow Windows app settings; the themed language menu matches both windows.
+- Native light and dark themes follow Windows app settings; the native rounded language menu includes a separate system-language row in both windows.
 - A translated hint explains optional Spotify auto-start in Spotify’s own settings.
+- Minimal portable ZIP contains only the self-contained EXE (embedded icon and translations).
 - Windows file properties include Hushify product name, description, file and product versions.
 - English README and 13 translated README files. Existing user filters and preferences are migrated.
 

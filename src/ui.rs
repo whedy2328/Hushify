@@ -23,7 +23,10 @@ use windows::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
 };
 use windows::Win32::UI::Controls::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_RETURN, VK_SPACE,
+    VK_TAB, VK_UP,
+};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -47,6 +50,7 @@ const HIDE: i32 = 116;
 const LANG_PICK: i32 = 117;
 const LANG_AUTO: usize = 3000;
 const LANG_BASE: usize = 3001;
+const LANGUAGE_POPUP_CLASS: PCWSTR = w!("HushifyLanguagePopup");
 const PROMPT_CLASS: PCWSTR = w!("HushifyPromptWindow");
 const PROMPT_TITLE: i32 = 301;
 const PROMPT_APP: i32 = 302;
@@ -758,39 +762,44 @@ fn language_name(ui: &Ui, id: usize) -> Option<&'static str> {
             .map(|l| l.native_name())
     }
 }
-fn measure_language_menu(m: &mut MEASUREITEMSTRUCT) -> bool {
-    if m.CtlType != ODT_MENU || !(LANG_AUTO..LANG_BASE + LANGS.len()).contains(&(m.itemID as usize))
-    {
-        return false;
-    }
-    m.itemWidth = 205;
-    m.itemHeight = 27;
-    true
+const LANG_ROW_COUNT: usize = LANGS.len() + 1;
+const LANG_WIDTH: i32 = 224;
+const LANG_MARGIN: i32 = 6;
+const LANG_DIVIDER: i32 = 8;
+struct LanguagePopup<'a> {
+    ui: &'a Ui,
+    result: Cell<Option<usize>>,
+    hover_id: Cell<Option<usize>>,
+    row_height: i32,
 }
-unsafe fn draw_language_menu(ui: &Ui, d: &DRAWITEMSTRUCT) -> bool {
-    if d.CtlType != ODT_MENU {
-        return false;
+fn menu_id_selected(ui: &Ui) -> usize {
+    if ui.automatic_lang.get() {
+        LANG_AUTO
+    } else {
+        LANG_BASE + LANGS.iter().position(|l| *l == ui.lang.get()).unwrap_or(0)
     }
-    let id = d.itemID as usize;
+}
+fn lang_row_y(index: usize, h: i32) -> i32 {
+    LANG_MARGIN + index as i32 * h + if index > 0 { LANG_DIVIDER } else { 0 }
+}
+unsafe fn draw_language_row(p: &LanguagePopup<'_>, d: &DRAWITEMSTRUCT) {
+    let ui = p.ui;
+    let id = d.CtlID as usize;
     let Some(name) = language_name(ui, id) else {
-        return false;
+        return;
     };
     let dc = d.hDC;
     let r = d.rcItem;
-    let selected = if id == LANG_AUTO {
-        ui.automatic_lang.get()
-    } else {
-        !ui.automatic_lang.get() && LANGS.get(id - LANG_BASE) == Some(&ui.lang.get())
-    };
-    let hover_row = (d.itemState.0 & ODS_SELECTED.0) != 0;
+    let selected = menu_id_selected(ui) == id;
+    let hot = p.hover_id.get() == Some(id) || (d.itemState.0 & (ODS_SELECTED.0 | ODS_FOCUS.0)) != 0;
     FillRect(dc, &r, ui.theme.card());
-    if hover_row || selected {
+    if hot || selected {
         round(
             dc,
-            rect(r.left + 3, r.top + 1, r.right - 3, r.bottom - 1),
+            rect(r.left, r.top + 1, r.right, r.bottom - 1),
             hover(),
             if selected { green() } else { hover() },
-            7,
+            9,
         );
     }
     let old = SelectObject(dc, HGDIOBJ(ui.theme.font.0));
@@ -798,79 +807,304 @@ unsafe fn draw_language_menu(ui: &Ui, d: &DRAWITEMSTRUCT) -> bool {
     SetTextColor(dc, if selected { green() } else { fg() });
     if selected {
         let mut check = wide("✓");
-        let mut rc = rect(r.left + 8, r.top, r.left + 30, r.bottom);
+        let mut tx = rect(r.left + 6, r.top, r.left + 29, r.bottom);
         DrawTextW(
             dc,
             &mut check,
-            &mut rc,
+            &mut tx,
             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX,
         );
     }
-    let mut label = wide(name);
-    let mut rc = rect(r.left + 33, r.top, r.right - 9, r.bottom);
+    let mut name = wide(name);
+    let mut tx = rect(r.left + 32, r.top, r.right - 8, r.bottom);
     DrawTextW(
         dc,
-        &mut label,
-        &mut rc,
+        &mut name,
+        &mut tx,
         DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
     );
     SelectObject(dc, old);
-    true
 }
-unsafe fn choose_language(hwnd: HWND, ui: &Ui) -> Option<(Lang, bool)> {
-    let menu = CreatePopupMenu().ok()?;
-    let info = MENUINFO {
-        cbSize: std::mem::size_of::<MENUINFO>() as u32,
-        fMask: MIM_BACKGROUND | MIM_STYLE,
-        dwStyle: MNS_NOCHECK,
-        hbrBack: ui.theme.card(),
+unsafe extern "system" fn language_popup_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const LanguagePopup<'_>;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let p = &*ptr;
+    let ui = p.ui;
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            let mut client = RECT::default();
+            let _ = GetClientRect(hwnd, &mut client);
+            FillRect(dc, &client, ui.theme.card());
+            round(dc, client, card(), border(), 14);
+            let y = LANG_MARGIN + p.row_height + LANG_DIVIDER / 2;
+            let separator = CreateSolidBrush(border());
+            FillRect(dc, &rect(12, y, client.right - 12, y + 1), separator);
+            let _ = DeleteObject(HGDIOBJ(separator.0));
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_DRAWITEM => {
+            if lp.0 != 0 {
+                draw_language_row(p, &*(lp.0 as *const DRAWITEMSTRUCT));
+            }
+            LRESULT(1)
+        }
+        WM_COMMAND => {
+            let id = (wp.0 & 0xffff) as usize;
+            if (LANG_AUTO..LANG_BASE + LANGS.len()).contains(&id) {
+                p.result.set(Some(id));
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            // Poll only while the menu is open; avoids stale hover when the pointer leaves a row.
+            let mut point = POINT::default();
+            let hovered = if GetCursorPos(&mut point).is_ok() {
+                let child = WindowFromPoint(point);
+                let id = GetDlgCtrlID(child) as usize;
+                if IsChild(hwnd, child).as_bool()
+                    && (LANG_AUTO..LANG_BASE + LANGS.len()).contains(&id)
+                {
+                    Some(id)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let before = p.hover_id.replace(hovered);
+            if before != hovered {
+                if let Some(id) = before {
+                    redraw(hwnd, id as i32);
+                }
+                if let Some(id) = hovered {
+                    redraw(hwnd, id as i32);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE if (wp.0 & 0xffff) == 0 => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_CLOSE | WM_CANCELMODE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            let _ = KillTimer(Some(hwnd), 1);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+unsafe fn choose_language(owner: HWND, ui: &Ui) -> Option<(Lang, bool)> {
+    let module = GetModuleHandleW(PCWSTR::null()).ok()?;
+    let instance = HINSTANCE(module.0);
+    let cls = WNDCLASSW {
+        style: CS_DROPSHADOW,
+        lpfnWndProc: Some(language_popup_proc),
+        hInstance: instance,
+        lpszClassName: LANGUAGE_POPUP_CLASS,
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
         ..Default::default()
     };
-    let _ = SetMenuInfo(menu, &info);
-    for id in LANG_AUTO..LANG_BASE + LANGS.len() {
-        let mut name = wide(language_name(ui, id).unwrap_or(""));
-        let selected = if id == LANG_AUTO {
-            ui.automatic_lang.get()
+    let _ = RegisterClassW(&cls);
+    let mut anchor = RECT::default();
+    let control = item(owner, LANG_PICK)?;
+    let _ = GetWindowRect(control, &mut anchor);
+    let mut monitor = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let work = if GetMonitorInfoW(
+        MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST),
+        &mut monitor,
+    )
+    .as_bool()
+    {
+        monitor.rcWork
+    } else {
+        rect(
+            anchor.right - 400,
+            anchor.top - 500,
+            anchor.right + 400,
+            anchor.bottom + 500,
+        )
+    };
+    let width = LANG_WIDTH.min((work.right - work.left).max(1));
+    let row_height = ((work.bottom - work.top - 2 * LANG_MARGIN - LANG_DIVIDER)
+        / LANG_ROW_COUNT as i32)
+        .clamp(16, 26);
+    let height = LANG_MARGIN * 2 + LANG_ROW_COUNT as i32 * row_height + LANG_DIVIDER;
+    let x = (anchor.right - width).clamp(work.left, (work.right - width).max(work.left));
+    let below = anchor.bottom + 3;
+    let above = anchor.top - height - 3;
+    let y = if below + height <= work.bottom {
+        below
+    } else if above >= work.top {
+        above
+    } else {
+        below.clamp(work.top, (work.bottom - height).max(work.top))
+    };
+    let hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW,
+        LANGUAGE_POPUP_CLASS,
+        PCWSTR::null(),
+        WS_POPUP | WS_CLIPCHILDREN,
+        x,
+        y,
+        width,
+        height,
+        Some(owner),
+        None,
+        Some(instance),
+        None,
+    )
+    .ok()?;
+    let popup = Box::new(LanguagePopup {
+        ui,
+        result: Cell::new(None),
+        hover_id: Cell::new(None),
+        row_height,
+    });
+    SetWindowLongPtrW(
+        hwnd,
+        GWLP_USERDATA,
+        (&*popup as *const LanguagePopup<'_>) as isize,
+    );
+    // The popup is a real borderless window with a rounded region, not a system menu.
+    let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, 14, 14);
+    if !region.0.is_null() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+        let _ = DeleteObject(HGDIOBJ(region.0));
+    }
+    let corner = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        &corner as *const _ as *const std::ffi::c_void,
+        std::mem::size_of_val(&corner) as u32,
+    );
+    // Real native button controls expose names and focus to accessibility tools.
+    for index in 0..LANG_ROW_COUNT {
+        let id = LANG_AUTO + index;
+        let name = wide(language_name(ui, id).unwrap_or(""));
+        if let Ok(row) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("BUTTON"),
+            PCWSTR(name.as_ptr()),
+            WS_VISIBLE | WS_CHILD | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+            LANG_MARGIN,
+            lang_row_y(index, row_height),
+            width - 2 * LANG_MARGIN,
+            row_height,
+            Some(hwnd),
+            Some(HMENU(id as *mut _)),
+            Some(instance),
+            None,
+        ) {
+            SendMessageW(
+                row,
+                WM_SETFONT,
+                Some(WPARAM(ui.theme.font.0 as usize)),
+                Some(LPARAM(1)),
+            );
         } else {
-            !ui.automatic_lang.get() && LANGS.get(id - LANG_BASE) == Some(&ui.lang.get())
-        };
-        let mi = MENUITEMINFOW {
-            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_ID | MIIM_FTYPE | MIIM_STRING | MIIM_STATE,
-            fType: MFT_OWNERDRAW,
-            fState: if selected { MFS_CHECKED } else { MFS_UNCHECKED },
-            wID: id as u32,
-            dwTypeData: PWSTR(name.as_mut_ptr()),
-            cch: (name.len() - 1) as u32,
-            ..Default::default()
-        };
-        if InsertMenuItemW(menu, (id - LANG_AUTO) as u32, true, &mi).is_err() {
-            let _ = DestroyMenu(menu);
+            let _ = DestroyWindow(hwnd);
             return None;
         }
     }
-    let mut r = RECT::default();
-    if let Some(h) = item(hwnd, LANG_PICK) {
-        let _ = GetWindowRect(h, &mut r);
+    let _ = ShowWindow(hwnd, SW_SHOW);
+    if !IsWindow(Some(hwnd)).as_bool() {
+        return None;
     }
     let _ = SetForegroundWindow(hwnd);
-    let id = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN,
-        r.right,
-        r.bottom,
-        None,
-        hwnd,
-        None,
-    )
-    .0 as usize;
-    let _ = DestroyMenu(menu);
-    if id == LANG_AUTO {
-        Some((system_lang(), true))
-    } else if (LANG_BASE..LANG_BASE + LANGS.len()).contains(&id) {
-        Some((LANGS[id - LANG_BASE], false))
-    } else {
-        None
+    if let Some(row) = item(hwnd, menu_id_selected(ui) as i32) {
+        let _ = SetFocus(Some(row));
+    }
+    SetTimer(Some(hwnd), 1, 60, None);
+    let mut msg = MSG::default();
+    let mut focus_id = menu_id_selected(ui);
+    while IsWindow(Some(hwnd)).as_bool() {
+        let status = GetMessageW(&mut msg, None, 0, 0).0;
+        if status <= 0 {
+            if status == 0 {
+                PostQuitMessage(msg.wParam.0 as i32);
+            }
+            break;
+        }
+        if msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool()) {
+            let key = msg.wParam.0 as u16;
+            let current = GetDlgCtrlID(GetFocus()) as usize;
+            if (LANG_AUTO..LANG_BASE + LANGS.len()).contains(&current) {
+                focus_id = current;
+            }
+            if key == VK_ESCAPE.0 {
+                let _ = DestroyWindow(hwnd);
+                continue;
+            }
+            if key == VK_RETURN.0 || key == VK_SPACE.0 {
+                popup.result.set(Some(focus_id));
+                let _ = DestroyWindow(hwnd);
+                continue;
+            }
+            if key == VK_DOWN.0
+                || key == VK_TAB.0
+                || key == VK_UP.0
+                || key == VK_HOME.0
+                || key == VK_END.0
+            {
+                focus_id = if key == VK_HOME.0 {
+                    LANG_AUTO
+                } else if key == VK_END.0 {
+                    LANG_BASE + LANGS.len() - 1
+                } else if key == VK_UP.0 {
+                    if focus_id == LANG_AUTO {
+                        LANG_BASE + LANGS.len() - 1
+                    } else {
+                        focus_id - 1
+                    }
+                } else {
+                    if focus_id == LANG_BASE + LANGS.len() - 1 {
+                        LANG_AUTO
+                    } else {
+                        focus_id + 1
+                    }
+                };
+                if let Some(row) = item(hwnd, focus_id as i32) {
+                    let _ = SetFocus(Some(row));
+                }
+                continue;
+            }
+        }
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if IsWindow(Some(hwnd)).as_bool() {
+        let _ = DestroyWindow(hwnd);
+    }
+    // Do not steal focus back if the user clicked another application.
+    if popup.result.get().is_some() && IsWindow(Some(owner)).as_bool() {
+        let _ = SetForegroundWindow(owner);
+        let _ = SetFocus(Some(control));
+    }
+    match popup.result.get()? {
+        LANG_AUTO => Some((system_lang(), true)),
+        id => LANGS
+            .get(id.checked_sub(LANG_BASE)?)
+            .copied()
+            .map(|l| (l, false)),
     }
 }
 unsafe fn change_lang(hwnd: HWND, ui: &Ui, lang: Lang, automatic: bool) {
@@ -948,19 +1182,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             LRESULT(brush.0 as isize)
         }
-        WM_MEASUREITEM => {
-            if lp.0 != 0 && measure_language_menu(&mut *(lp.0 as *mut MEASUREITEMSTRUCT)) {
-                LRESULT(1)
-            } else {
-                DefWindowProcW(hwnd, msg, wp, lp)
-            }
-        }
         WM_DRAWITEM => {
             if lp.0 != 0 {
-                let d = &*(lp.0 as *const DRAWITEMSTRUCT);
-                if !draw_language_menu(ui, d) {
-                    draw_button(ui, d);
-                }
+                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
             }
             LRESULT(1)
         }
@@ -1725,19 +1949,9 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 ui.theme.card().0
             } as isize)
         }
-        WM_MEASUREITEM => {
-            if lp.0 != 0 && measure_language_menu(&mut *(lp.0 as *mut MEASUREITEMSTRUCT)) {
-                LRESULT(1)
-            } else {
-                DefWindowProcW(hwnd, msg, wp, lp)
-            }
-        }
         WM_DRAWITEM => {
             if lp.0 != 0 {
-                let d = &*(lp.0 as *const DRAWITEMSTRUCT);
-                if !draw_language_menu(ui, d) {
-                    draw_button(ui, d);
-                }
+                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
             }
             LRESULT(1)
         }

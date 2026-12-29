@@ -10,6 +10,8 @@ Utilitar Windows nativ și ușor, scris în Rust, care pune automat Spotify pe p
 
 Extrage arhiva într-un dosar inscriptibil și rulează `hushify.exe`. Pentru actualizare, închide versiunea veche din tray și înlocuiește fișierele. Setările sunt păstrate. Executabilul nu este semnat.
 
+Arhiva ZIP conține doar executabilul; pictograma și traducerile sunt încorporate. Fișierele de configurare apar la salvarea preferințelor.
+
 ## Utilizare
 
 - **Pauză automată:** activează și aplică. Hushify reia doar pauzele inițiate de el; Spotify gestionează tranzițiile audio.

@@ -10,6 +10,8 @@ Rust ile yazılmış hafif, yerel Windows aracı: başka bir uygulama ses çald�
 
 Arşivi yazılabilir bir klasöre çıkarıp `hushify.exe` dosyasını çalıştırın. Güncellemeden önce eski sürümü tepsiden kapatıp dosyaları değiştirin. Ayarlar korunur. EXE imzasızdır.
 
+ZIP yalnızca çalıştırılabilir dosyayı içerir; simge ve çeviriler gömülüdür. Ayar dosyaları tercihler kaydedildiğinde oluşturulur.
+
 ## Kullanım
 
 - **Otomatik duraklatma:** etkinleştirip uygulayın. Hushify yalnız kendi duraklatmasını sürdürür; ses geçişlerini Spotify yönetir.
