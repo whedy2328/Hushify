@@ -6,7 +6,6 @@ mod policy;
 mod repeat_guard;
 #[cfg(windows)]
 mod ui;
-mod validation;
 #[cfg(windows)]
 mod windows_audio;
 

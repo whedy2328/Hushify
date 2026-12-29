@@ -1,7 +1,6 @@
-use crate::config::{list, names, Config, Mode};
+use crate::config::{list, names, Config};
 use crate::i18n::{local_status, Lang};
 use crate::repeat_guard::Notice;
-use crate::validation::{choose, Issue, FIELDS};
 use crate::windows_audio::{self, executable_dir, Shared, State};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -23,7 +22,6 @@ use windows::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
 };
 use windows::Win32::UI::Controls::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -34,19 +32,11 @@ const TRAY: u32 = WM_APP + 10;
 const SHOW: u32 = WM_APP + 11;
 const ENABLE: i32 = 100;
 const AUTOSTART: i32 = 101;
-const FADE_PAUSE: i32 = 102;
-const THRESHOLD: i32 = 103;
-const ATTACK: i32 = 104;
-const RELEASE: i32 = 105;
-const FADE_OUT: i32 = 106;
-const FADE_IN: i32 = 107;
-const PERCENT: i32 = 108;
 const IGNORE: i32 = 109;
 const ONLY: i32 = 110;
 const SYS: i32 = 111;
 const STATUS: i32 = 112;
 const APPLY: i32 = 113;
-const DEFAULTS: i32 = 148;
 const ACCEPT_NOTICE: i32 = 149;
 const DISMISS_NOTICE: i32 = 150;
 const EXIT: i32 = 114;
@@ -54,26 +44,14 @@ const OPEN: i32 = 115;
 const HIDE: i32 = 116;
 const EN: i32 = 117;
 const RU: i32 = 118;
-const FADE_ONLY: i32 = 119;
-const PAUSE_ONLY: i32 = 120;
 const AUTOPLAY: i32 = 121;
 const STATUS_DETAIL: i32 = 122;
 const HEADER: i32 = 130;
 const TAG: i32 = 131;
 const GENERAL: i32 = 132;
-const ACTION: i32 = 133;
-const DETECTION: i32 = 134;
-const TRANSITIONS: i32 = 135;
 const FILTERS: i32 = 136;
-const PEAK_L: i32 = 137;
-const ATTACK_L: i32 = 138;
-const RELEASE_L: i32 = 139;
-const OUT_L: i32 = 140;
-const IN_L: i32 = 141;
-const PCT_L: i32 = 142;
 const IGNORE_L: i32 = 143;
 const ONLY_L: i32 = 144;
-const NUM_IDS: [i32; 6] = [THRESHOLD, ATTACK, RELEASE, FADE_OUT, FADE_IN, PERCENT];
 const TIMER: usize = 1;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -90,7 +68,6 @@ const SUB: COLORREF = rgb(175, 181, 178);
 const GREEN: COLORREF = rgb(111, 227, 169);
 const DEEP: COLORREF = rgb(16, 45, 33);
 const AMBER: COLORREF = rgb(255, 201, 109);
-const RED: COLORREF = rgb(255, 151, 154);
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("Hushify");
 
@@ -227,11 +204,7 @@ struct Ui {
     autostart: Cell<bool>,
     autoplay: Cell<bool>,
     system: Cell<bool>,
-    mode: Cell<Mode>,
     theme: Theme,
-    ready: Cell<bool>,
-    issues: Cell<[Issue; 6]>,
-    selected_issue: Cell<Option<usize>>,
     tooltip: RefCell<Option<Tooltip>>,
 }
 unsafe fn child(
@@ -341,39 +314,15 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
     let l = ui.lang.get();
     for (id, en, ru) in [
         (HEADER, "Hushify", "Hushify"),
-        (
-            TAG,
-            "Audio priority for Spotify",
-            "Приоритет звука для Spotify",
-        ),
+        (TAG, "Automatic Spotify pause", "Автопауза Spotify"),
         (GENERAL, "General", "Основное"),
-        (
-            ENABLE,
-            "Automatic audio priority",
-            "Автоприглушение Spotify",
-        ),
+        (ENABLE, "Automatic pause", "Автоматическая пауза"),
         (AUTOSTART, "Start with Windows", "Запуск вместе с Windows"),
         (
             AUTOPLAY,
             "Play Spotify on next launch",
-            "Запуск музыки при старте Hushify",
+            "Запуск музыки при старте",
         ),
-        (
-            ACTION,
-            "When other audio plays",
-            "При звуке других программ",
-        ),
-        (FADE_PAUSE, "Fade + pause", "Затухание + пауза"),
-        (FADE_ONLY, "Fade only", "Только затухание"),
-        (PAUSE_ONLY, "Pause", "Пауза"),
-        (DETECTION, "Detection (fixed)", "Обнаружение (фикс.)"),
-        (TRANSITIONS, "Transitions", "Переходы"),
-        (PEAK_L, "Min. peak (%)", "Чувствительность (%)"),
-        (ATTACK_L, "Min. sound (ms)", "Мин. звук (мс)"),
-        (RELEASE_L, "Quiet delay (ms)", "Ожидание (мс)"),
-        (OUT_L, "Fade out (ms)", "Затухание (мс)"),
-        (IN_L, "Fade in (ms)", "Возврат (мс)"),
-        (PCT_L, "Duck volume (%)", "Остаток звука (%)"),
         (FILTERS, "App filters", "Фильтры приложений"),
         (SYS, "Ignore Windows sounds", "Игнорировать звуки Windows"),
         (
@@ -387,11 +336,10 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             "Только эти приложения (пусто = любые)",
         ),
         (APPLY, "Apply", "Применить"),
-        (DEFAULTS, "Defaults", "По умолчанию"),
-        (ACCEPT_NOTICE, "Exclude", "Исключить"),
-        (DISMISS_NOTICE, "Not now", "Не сейчас"),
         (HIDE, "Hide to tray", "Свернуть"),
         (EXIT, "Exit", "Выход"),
+        (ACCEPT_NOTICE, "Exclude", "Исключить"),
+        (DISMISS_NOTICE, "Not now", "Не сейчас"),
         (EN, "EN", "EN"),
         (RU, "RU", "RU"),
     ] {
@@ -419,90 +367,33 @@ unsafe fn translate(hwnd: HWND, ui: &Ui) {
             );
         }
     }
-    // Center the whole label-and-switch group, with language-specific width.
-    if let Some(h) = item(hwnd, AUTOPLAY) {
-        let width = if l == Lang::Ru { 330 } else { 270 };
-        let _ = SetWindowPos(
-            h,
-            None,
-            (640 - width) / 2,
-            layout_y(215),
-            width,
-            layout_y(34),
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
     update_status(hwnd, ui, true);
     let _ = InvalidateRect(Some(hwnd), None, true);
 }
 unsafe fn build(hwnd: HWND, ui: &Ui, c: &Config) {
     let t = &ui.theme;
-    label(hwnd, HEADER, 22, 12, 370, 38, t.title);
-    label(hwnd, TAG, 24, 51, 400, 21, t.small);
-    button(hwnd, EN, 501, 24, 54, 30, t.font);
-    button(hwnd, RU, 562, 24, 54, 30, t.font);
-    label(hwnd, STATUS, 38, 86, 566, 24, t.section);
-    label(hwnd, STATUS_DETAIL, 38, 111, 566, 19, t.small);
-    button(hwnd, ACCEPT_NOTICE, 412, 88, 98, 36, t.font);
-    button(hwnd, DISMISS_NOTICE, 516, 88, 98, 36, t.font);
-    label(hwnd, GENERAL, 27, 150, 580, 22, t.section);
-    button(hwnd, ENABLE, 27, 177, 286, 34, t.font);
-    button(hwnd, AUTOSTART, 322, 177, 288, 34, t.font);
-    button(hwnd, AUTOPLAY, 155, 215, 330, 34, t.font);
-    label(hwnd, ACTION, 27, 274, 580, 24, t.section);
-    button(hwnd, FADE_PAUSE, 27, 301, 191, 36, t.font);
-    button(hwnd, FADE_ONLY, 223, 301, 191, 36, t.font);
-    button(hwnd, PAUSE_ONLY, 419, 301, 191, 36, t.font);
-    label(hwnd, DETECTION, 27, 365, 286, 24, t.section);
-    label(hwnd, TRANSITIONS, 336, 365, 277, 24, t.section);
-    for (row, (id, lid, val)) in [
-        (THRESHOLD, PEAK_L, (c.threshold * 100.0).to_string()),
-        (ATTACK, ATTACK_L, c.attack_ms.to_string()),
-        (RELEASE, RELEASE_L, c.release_ms.to_string()),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let y = 398 + row as i32 * 34;
-        label(hwnd, *lid, 27, y + 4, 185, 24, t.font);
-        child(
-            hwnd,
-            w!("EDIT"),
-            val,
-            WINDOW_STYLE((ES_READONLY | ES_AUTOHSCROLL) as u32),
-            *id,
-            221,
-            y + 4,
-            82,
-            24,
-            t.font,
-        );
-    }
-    for (row, (id, lid, val)) in [
-        (FADE_OUT, OUT_L, c.fade_out_ms.to_string()),
-        (FADE_IN, IN_L, c.fade_in_ms.to_string()),
-        (PERCENT, PCT_L, c.duck_percent.to_string()),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let y = 398 + row as i32 * 34;
-        label(hwnd, *lid, 336, y + 4, 185, 24, t.font);
-        edit(hwnd, *id, val, 530, y + 4, 82, 24, t.font);
-    }
-    label(hwnd, FILTERS, 27, 523, 580, 24, t.section);
-    button(hwnd, SYS, 27, 549, 583, 34, t.font);
-    label(hwnd, IGNORE_L, 27, 590, 583, 22, t.small);
-    edit(hwnd, IGNORE, &list(&c.ignore), 36, 618, 567, 25, t.font);
-    label(hwnd, ONLY_L, 27, 651, 583, 22, t.small);
-    edit(hwnd, ONLY, &list(&c.only), 36, 679, 567, 25, t.font);
-    button(hwnd, APPLY, 22, 726, 142, 40, t.font);
-    button(hwnd, DEFAULTS, 172, 726, 142, 40, t.font);
-    button(hwnd, HIDE, 322, 726, 142, 40, t.font);
-    button(hwnd, EXIT, 472, 726, 144, 40, t.font);
+    label(hwnd, HEADER, 22, 10, 290, 38, t.title);
+    label(hwnd, TAG, 24, 46, 305, 19, t.small);
+    button(hwnd, EN, 348, 24, 48, 30, t.font);
+    button(hwnd, RU, 404, 24, 48, 30, t.font);
+    label(hwnd, STATUS, 38, 77, 414, 24, t.section);
+    label(hwnd, STATUS_DETAIL, 38, 102, 414, 19, t.small);
+    button(hwnd, ACCEPT_NOTICE, 271, 79, 86, 36, t.font);
+    button(hwnd, DISMISS_NOTICE, 363, 79, 90, 36, t.font);
+    label(hwnd, GENERAL, 27, 141, 416, 22, t.section);
+    button(hwnd, ENABLE, 27, 166, 416, 34, t.font);
+    button(hwnd, AUTOSTART, 27, 200, 416, 34, t.font);
+    button(hwnd, AUTOPLAY, 27, 234, 416, 34, t.font);
+    label(hwnd, FILTERS, 27, 286, 416, 24, t.section);
+    button(hwnd, SYS, 27, 312, 416, 33, t.font);
+    label(hwnd, IGNORE_L, 27, 350, 416, 22, t.small);
+    edit(hwnd, IGNORE, &list(&c.ignore), 36, 375, 400, 24, t.font);
+    label(hwnd, ONLY_L, 27, 406, 416, 22, t.small);
+    edit(hwnd, ONLY, &list(&c.only), 36, 431, 400, 24, t.font);
+    button(hwnd, APPLY, 20, 474, 138, 39, t.font);
+    button(hwnd, HIDE, 166, 474, 138, 39, t.font);
+    button(hwnd, EXIT, 312, 474, 138, 39, t.font);
     translate(hwnd, ui);
-    ui.ready.set(true);
-    refresh_validation(hwnd, ui, None);
     install_tooltips(hwnd, ui);
 }
 unsafe fn round(dc: HDC, r: RECT, fill: COLORREF, border: COLORREF, radius: i32) {
@@ -536,48 +427,21 @@ unsafe fn paint(hwnd: HWND, ui: &Ui) {
     let mut client = RECT::default();
     let _ = GetClientRect(hwnd, &mut client);
     FillRect(dc, &client, ui.theme.bg);
-    round(dc, layout_rect(16, 76, 624, 137), CARD, BORDER, 12);
+    round(dc, layout_rect(16, 66, 454, 127), CARD, BORDER, 12);
     smooth_pill(
         dc,
-        layout_rect(23, 86, 31, 127),
+        layout_rect(23, 76, 31, 117),
         if ui.last_notice.get().is_some() {
             AMBER
-        } else if ui.selected_issue.get().is_some() {
-            RED
         } else {
             GREEN
         },
         CARD,
     );
-    round(dc, layout_rect(16, 144, 624, 257), CARD, BORDER, 12);
-    round(dc, layout_rect(16, 267, 624, 347), CARD, BORDER, 12);
-    round(dc, layout_rect(16, 358, 315, 508), CARD, BORDER, 12);
-    round(dc, layout_rect(325, 358, 624, 508), CARD, BORDER, 12);
-    round(dc, layout_rect(16, 516, 624, 716), CARD, BORDER, 12);
-    for row in 0..3 {
-        let y = 398 + row * 34;
-        let issues = ui.issues.get();
-        let color = |issue| match issue {
-            Issue::Fine => BORDER,
-            Issue::Invalid => RED,
-        };
-        round(
-            dc,
-            layout_rect(215, y, 308, y + 31),
-            FIELD,
-            color(issues[row as usize]),
-            7,
-        );
-        round(
-            dc,
-            layout_rect(524, y, 617, y + 31),
-            FIELD,
-            color(issues[row as usize + 3]),
-            7,
-        );
-    }
-    round(dc, layout_rect(27, 613, 611, 646), FIELD, BORDER, 7);
-    round(dc, layout_rect(27, 674, 611, 707), FIELD, BORDER, 7);
+    round(dc, layout_rect(16, 134, 454, 276), CARD, BORDER, 12);
+    round(dc, layout_rect(16, 280, 454, 462), CARD, BORDER, 12);
+    round(dc, layout_rect(27, 370, 443, 403), FIELD, BORDER, 7);
+    round(dc, layout_rect(27, 426, 443, 459), FIELD, BORDER, 7);
     let _ = EndPaint(hwnd, &ps);
 }
 unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
@@ -595,9 +459,6 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
     let selected = match id {
         EN => l == Lang::En,
         RU => l == Lang::Ru,
-        FADE_PAUSE => ui.mode.get() == Mode::FadePause,
-        FADE_ONLY => ui.mode.get() == Mode::FadeOnly,
-        PAUSE_ONLY => ui.mode.get() == Mode::PauseOnly,
         APPLY | ACCEPT_NOTICE => true,
         _ => false,
     };
@@ -645,7 +506,7 @@ unsafe fn draw_button(ui: &Ui, d: &DRAWITEMSTRUCT) {
             CARD
         };
         let line = if selected || focus { GREEN } else { BORDER };
-        let surrounding = if matches!(id, EN | RU | APPLY | DEFAULTS | HIDE | EXIT) {
+        let surrounding = if matches!(id, EN | RU | APPLY | HIDE | EXIT) {
             ui.theme.bg
         } else {
             ui.theme.card
@@ -741,66 +602,20 @@ unsafe fn message(hwnd: HWND, txt: &str, style: MESSAGEBOX_STYLE) {
     let b = wide(txt);
     let _ = MessageBoxW(Some(hwnd), PCWSTR(b.as_ptr()), w!("Hushify"), style);
 }
-unsafe fn reset_defaults(hwnd: HWND, ui: &Ui) {
-    let c = Config::default();
-    ui.ready.set(false);
-    for (id, value) in [
-        (FADE_OUT, c.fade_out_ms.to_string()),
-        (FADE_IN, c.fade_in_ms.to_string()),
-        (PERCENT, c.duck_percent.to_string()),
-    ] {
-        put(hwnd, id, &value);
-    }
-    ui.ready.set(true);
-    refresh_validation(hwnd, ui, None);
-}
 unsafe fn apply(hwnd: HWND, ui: &Ui) {
-    refresh_validation(hwnd, ui, None);
-    if let Some(i) = ui.issues.get().iter().position(|v| *v == Issue::Invalid) {
-        if let Some(h) = item(hwnd, NUM_IDS[i]) {
-            let _ = SetFocus(Some(h));
-        }
-        return;
-    }
     let lang = ui.lang.get();
     let mut cfg = ui.state.lock().unwrap().config.clone();
-    fn int(s: &str, min: u64, max: u64) -> Option<u64> {
-        s.trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|v| *v >= min && *v <= max)
-    }
-    let values = (
-        int(&read(hwnd, FADE_OUT), 0, 10000),
-        int(&read(hwnd, FADE_IN), 0, 10000),
-        int(&read(hwnd, PERCENT), 0, 100),
-    );
-    let (Some(fade_out), Some(fade_in), Some(percent)) = values else {
-        message(
-            hwnd,
-            lang.text(
-                "Enter a whole number: fades 0–10000 ms, volume 0–100%.",
-                "Введите целое число: переходы 0–10000 мс, громкость 0–100%.",
-            ),
-            MB_OK | MB_ICONERROR,
-        );
-        return;
-    };
     cfg.enabled = ui.enabled.get();
     cfg.autoplay = ui.autoplay.get();
-    cfg.mode = ui.mode.get();
-    cfg.enforce_detection();
-    cfg.fade_out_ms = fade_out;
-    cfg.fade_in_ms = fade_in;
-    cfg.duck_percent = percent as u32;
     cfg.ignore_system = ui.system.get();
     cfg.ignore = names(&read(hwnd, IGNORE));
-    put(hwnd, IGNORE, &list(&cfg.ignore));
     cfg.only = names(&read(hwnd, ONLY));
     if cfg.save(&ui.dir.join("settings.ini")).is_err() {
         message(hwnd,lang.text("Could not save settings.ini. Move Hushify to a writable folder.","Не удалось сохранить settings.ini. Переместите Hushify в папку с разрешением на запись."),MB_OK|MB_ICONERROR);
         return;
     }
+    put(hwnd, IGNORE, &list(&cfg.ignore));
+    put(hwnd, ONLY, &list(&cfg.only));
     if !set_startup(ui.autostart.get()) {
         message(
             hwnd,
@@ -845,7 +660,6 @@ unsafe fn change_lang(hwnd: HWND, ui: &Ui, lang: Lang) {
             );
         }
         translate(hwnd, ui);
-        refresh_validation(hwnd, ui, ui.selected_issue.get());
         install_tooltips(hwnd, ui);
         if ui.tray.get() {
             remove_tray(hwnd);
@@ -873,8 +687,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let dc = HDC(wp.0 as *mut _);
             let h = HWND(lp.0 as *mut _);
             let id = GetDlgCtrlID(h);
-            let locked = matches!(id, THRESHOLD | ATTACK | RELEASE);
-            let field = msg == WM_CTLCOLOREDIT || locked;
+            let field = msg == WM_CTLCOLOREDIT;
             let root = matches!(id, HEADER | TAG);
             let (bk, brush) = if field {
                 (FIELD, ui.theme.field)
@@ -885,9 +698,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             };
             let fg = if id == STATUS && ui.last_notice.get().is_some() {
                 AMBER
-            } else if id == STATUS && ui.selected_issue.get().is_some() {
-                RED
-            } else if locked || matches!(id, TAG | STATUS_DETAIL | IGNORE_L | ONLY_L) {
+            } else if matches!(id, TAG | STATUS_DETAIL | IGNORE_L | ONLY_L) {
                 SUB
             } else {
                 FG
@@ -928,16 +739,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_COMMAND => {
             let id = (wp.0 & 0xffff) as i32;
-            let notice = ((wp.0 >> 16) & 0xffff) as u32;
-            if let Some(i) = NUM_IDS.iter().position(|v| *v == id) {
-                if notice == EN_CHANGE || notice == EN_SETFOCUS {
-                    refresh_validation(hwnd, ui, Some(i));
-                }
-                return LRESULT(0);
-            }
             match id {
                 APPLY => apply(hwnd, ui),
-                DEFAULTS => reset_defaults(hwnd, ui),
                 ACCEPT_NOTICE => handle_notice(hwnd, ui, true),
                 DISMISS_NOTICE => handle_notice(hwnd, ui, false),
                 EXIT => {
@@ -966,17 +769,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     ui.system.set(!ui.system.get());
                     redraw(hwnd, id);
                 }
-                FADE_PAUSE | FADE_ONLY | PAUSE_ONLY => {
-                    ui.mode.set(match id {
-                        FADE_ONLY => Mode::FadeOnly,
-                        PAUSE_ONLY => Mode::PauseOnly,
-                        _ => Mode::FadePause,
-                    });
-                    for id in [FADE_PAUSE, FADE_ONLY, PAUSE_ONLY] {
-                        redraw(hwnd, id);
-                    }
-                    refresh_validation(hwnd, ui, None);
-                }
                 _ => {}
             }
             LRESULT(0)
@@ -994,7 +786,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
-            ui.ready.set(false);
             ui.tooltip.borrow_mut().take();
             let _ = SetEvent(ui.stop);
             remove_tray(hwnd);
@@ -1081,12 +872,12 @@ pub fn run() {
             return;
         }
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut frame = rect(0, 0, 640, layout_y(780));
+        let mut frame = rect(0, 0, 470, layout_y(524));
         let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE(0));
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Hushify 0.3.5"),
+            w!("Hushify 0.4.0"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -1135,11 +926,7 @@ pub fn run() {
             autostart: Cell::new(startup_enabled()),
             autoplay: Cell::new(config.autoplay),
             system: Cell::new(config.ignore_system),
-            mode: Cell::new(config.mode),
             theme: Theme::new(),
-            ready: Cell::new(false),
-            issues: Cell::new([Issue::Fine; 6]),
-            selected_issue: Cell::new(None),
             tooltip: RefCell::new(None),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&mut *ui as *mut Ui) as isize);
@@ -1220,27 +1007,17 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
     );
     let l = ui.lang.get();
     let tips:&[(&[i32],&str,&str)]=&[
-        (&[ENABLE],"Automatically gives other applications priority over Spotify. Turn off to stop monitoring and restore sound.","Автоматически отдаёт приоритет звуку других приложений. Выключение остановит мониторинг и восстановит звук."),
+        (&[ENABLE],"Pause the local Spotify desktop app while another allowed app plays audio. Resume only playback paused by Hushify. Fixed 0.01% peak, 50 ms audio sampling, no additional waiting.","Ставит Spotify на паузу при звуке другого разрешённого приложения и продолжает только собственную паузу. Порог 0,01%, опрос 50 мс, без дополнительного ожидания."),
         (&[AUTOSTART],"Starts Hushify hidden in the tray when you sign in to Windows. Apply saves this choice.","Запускает Hushify в трее при входе в Windows. Нажмите «Применить», чтобы сохранить выбор."),
-        (&[AUTOPLAY],"On the next launch, tries to open Spotify and play its last track. Waits for quiet if automatic priority is enabled. Does not choose a playlist.","При следующем запуске попробует открыть Spotify и продолжить последний трек. При включённом приоритете дождётся тишины. Не выбирает плейлист."),
-        (&[FADE_PAUSE],"Fades Spotify down smoothly, then pauses it. After quiet, resumes only if Hushify paused it, and fades back in.","Плавно снижает громкость, затем ставит Spotify на паузу. После тишины возобновляет только свою паузу и плавно возвращает звук."),
-        (&[FADE_ONLY],"Reduces Spotify to the remaining-volume percentage without pausing. 0% means fully silent.","Снижает громкость Spotify до указанного остатка без паузы. 0% означает полное приглушение."),
-        (&[PAUSE_ONLY],"Pauses Spotify immediately once competing audio is detected. No volume fade.","Ставит Spotify на паузу сразу после обнаружения другого звука. Без плавного затухания."),
-        (&[THRESHOLD,PEAK_L],"Fixed at 0.01%: detects extremely quiet audio. This value cannot be changed.","Фиксировано 0,01%: обнаруживает даже очень тихий звук. Значение изменить нельзя."),
-        (&[ATTACK,ATTACK_L],"Fixed at 0 ms: no additional waiting before Spotify is interrupted.","Фиксировано 0 мс: без дополнительного ожидания перед прерыванием Spotify."),
-        (&[RELEASE,RELEASE_L],"Fixed at 0 ms: starts restoring Spotify at the first quiet sample.","Фиксировано 0 мс: восстановление Spotify при первом тихом отсчёте."),
-        (&[FADE_OUT,OUT_L],"Time to decrease Spotify volume before a pause or while ducking. 0 ms means immediate. Allowed: 0–10000 ms.","Время снижения громкости до паузы или при приглушении. 0 мс означает мгновенно. Допустимо: 0–10000 мс."),
-        (&[FADE_IN,IN_L],"Time to return Spotify to its original volume after the other app stops. 0 ms means immediate. Allowed: 0–10000 ms.","Время возврата Spotify к исходной громкости после тишины. 0 мс означает мгновенно. Допустимо: 0–10000 мс."),
-        (&[PERCENT,PCT_L],"Only for Fade only mode. Percentage of Spotify's original volume while other audio plays: 0% silent, 100% unchanged.","Только режим «Только затухание». Процент от исходной громкости Spotify при другом звуке: 0% — тишина, 100% — без изменения."),
-        (&[SYS],"Ignores Windows system-sound sessions such as system notifications. Some apps play notifications in their own sessions; add those apps to the ignore list if needed.","Игнорирует системные аудиосессии Windows. Некоторые приложения проигрывают уведомления сами — при необходимости добавьте их в исключения."),
-        (&[IGNORE,IGNORE_L],"These apps never interrupt Spotify. Enter executable names from Last trigger, separated by commas, e.g. frame-rust.exe, discord.exe. Ignore takes precedence over Only these apps.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую, например frame-rust.exe, discord.exe. Исключения имеют приоритет."),
+        (&[AUTOPLAY],"On the next launch, tries to open Spotify and play its last track. Waits for quiet if automatic pause is enabled.","При следующем запуске попробует открыть Spotify и продолжить последний трек. При включённой автопаузе дождётся тишины."),
+        (&[SYS],"Ignores Windows system-sound sessions such as system notifications.","Игнорирует системные аудиосессии Windows, например системные уведомления."),
+        (&[IGNORE,IGNORE_L],"Apps that never interrupt Spotify. Enter executable names from Last trigger, separated by commas. Ignore takes precedence over Only these apps.","Эти приложения не прерывают Spotify. Введите имена EXE из последнего срабатывания через запятую. Исключения имеют приоритет."),
         (&[ONLY,ONLY_L],"If filled, only listed executable names may interrupt Spotify. Leave blank to allow all apps except the ignore list.","Если заполнено, Spotify прерывают только перечисленные EXE. Пустое поле разрешает все приложения, кроме исключений."),
-        (&[ACCEPT_NOTICE],"Add the frequently interrupting application to your editable exclusion list. Saves only this change.","Добавить приложение с частыми прерываниями в редактируемый список исключений. Сохраняет только это изменение."),
+        (&[ACCEPT_NOTICE],"Add the frequently interrupting application to your editable exclusion list.","Добавить приложение с частыми прерываниями в редактируемый список исключений."),
         (&[DISMISS_NOTICE],"Leave the application allowed. Hushify will not ask again for this app for at least five minutes.","Оставить приложение разрешённым. Hushify не будет повторять вопрос об этом приложении как минимум пять минут."),
-        (&[DEFAULTS],"Restores the default fade-out, fade-in and remaining volume. Does not change the mode, detection, exclusions, or startup switches. Click Apply to save.","Возвращает длительности переходов и остаток громкости по умолчанию. Режим, обнаружение, фильтры и автозапуск не меняются. Нажмите «Применить» для сохранения."),
-        (&[APPLY],"Saves your settings. Autoplay runs on the next launch, not when this button is clicked.","Сохраняет настройки. Автовоспроизведение сработает при следующем запуске, а не при нажатии этой кнопки."),
+        (&[APPLY],"Saves your settings. Autoplay runs on the next launch.","Сохраняет настройки. Автовоспроизведение сработает при следующем запуске."),
         (&[HIDE],"Hides this window; Hushify keeps monitoring in the tray.","Скрывает окно; Hushify продолжает работу в системном трее."),
-        (&[EXIT],"Stops Hushify and restores its own changes to Spotify volume and playback.","Завершает Hushify и восстанавливает внесённые им изменения громкости и воспроизведения."),
+        (&[EXIT],"Stops Hushify and resumes Spotify only if Hushify paused it.","Завершает Hushify и продолжает Spotify только если Hushify ставил его на паузу."),
     ];
     let mut storage = Vec::new();
     for (ids, en, ru) in tips {
@@ -1273,21 +1050,6 @@ unsafe fn install_tooltips(hwnd: HWND, ui: &Ui) {
         _text: storage,
     }));
 }
-unsafe fn refresh_validation(hwnd: HWND, ui: &Ui, preferred: Option<usize>) {
-    if !ui.ready.get() {
-        return;
-    }
-    let mut issues = [Issue::Fine; 6];
-    for i in 3..NUM_IDS.len() {
-        issues[i] = FIELDS[i].check(&read(hwnd, NUM_IDS[i]));
-    }
-    ui.issues.set(issues);
-    ui.selected_issue.set(choose(issues, preferred));
-    let area = layout_rect(16, 358, 624, 508);
-    let _ = InvalidateRect(Some(hwnd), Some(&area), false);
-    update_status(hwnd, ui, true);
-}
-
 // 4x supersampling of the tiny switch only (under 4 KB of pixels).
 // No graphics engine, GPU resources or new DLL; the background is painted opaque.
 unsafe fn smooth_switch(dc: HDC, left: i32, top: i32, on: bool, focus: bool) {
@@ -1512,14 +1274,14 @@ unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
         ui.last_notice.set(id);
         let lang = ui.lang.get();
         if force || changed {
-            for (id, y, h) in [(STATUS, 86, 24), (STATUS_DETAIL, 111, 19)] {
+            for (id, y, h) in [(STATUS, 77, 24), (STATUS_DETAIL, 102, 19)] {
                 if let Some(c) = item(hwnd, id) {
                     let _ = SetWindowPos(
                         c,
                         None,
                         38,
                         layout_y(y),
-                        if pending.is_some() { 365 } else { 566 },
+                        if pending.is_some() { 228 } else { 414 },
                         layout_y(h),
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
@@ -1530,18 +1292,14 @@ unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
                     let _ = ShowWindow(control, if pending.is_some() { SW_SHOW } else { SW_HIDE });
                 }
             }
-            let area = layout_rect(16, 76, 624, 137);
+            let area = layout_rect(16, 66, 454, 127);
             let _ = InvalidateRect(Some(hwnd), Some(&area), false);
         }
         if let Some(n) = &pending {
             put(
                 hwnd,
                 STATUS,
-                &format!(
-                    "{}: {}",
-                    lang.text("Frequent triggers", "Частые срабатывания"),
-                    n.app
-                ),
+                &format!("{}: {}", lang.text("Frequent", "Частый триггер"), n.app),
             );
             put(
                 hwnd,
@@ -1550,20 +1308,9 @@ unsafe fn update_status(hwnd: HWND, ui: &Ui, force: bool) {
                     "{} {}. {}",
                     n.cycles,
                     lang.text("short cycles", "коротких циклов"),
-                    lang.text("Exclude this app?", "Добавить в исключения?")
+                    lang.text("Exclude?", "Исключить?")
                 ),
             );
-        } else if let Some(i) = ui.selected_issue.get() {
-            put(
-                hwnd,
-                STATUS,
-                &format!(
-                    "{}: {}",
-                    lang.text("Invalid value", "Недопустимое значение"),
-                    FIELDS[i].name(lang)
-                ),
-            );
-            put(hwnd, STATUS_DETAIL, FIELDS[i].detail(Issue::Invalid, lang));
         } else {
             let (a, b) = local_status(lang, &status);
             put(hwnd, STATUS, &a);

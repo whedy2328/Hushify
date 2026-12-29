@@ -43,10 +43,6 @@ pub fn local_status(lang: Lang, status: &str) -> (String, String) {
         "Spotify paused" => lang.text("Spotify paused", "Spotify на паузе"),
         "Manual override" => lang.text("Manual override", "Ручное управление"),
         "Other audio detected" => lang.text("Other audio detected", "Обнаружен другой звук"),
-        "Restoring volume" => lang.text("Restoring volume", "Восстановление громкости"),
-        "Faded (pause unavailable)" => {
-            lang.text("Faded (pause unavailable)", "Затухание (пауза недоступна)")
-        }
         "Pause unavailable" => lang.text("Pause unavailable", "Пауза недоступна"),
         "Listening" => lang.text("Listening", "Отслеживание звука"),
         "Starting audio monitor..." => {
