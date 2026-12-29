@@ -85,3 +85,8 @@ Automatic updates|Автооновлення|Actualizări automate|Automatische 
 Hushify is up to date.|Установлено останню версію Hushify.|Hushify este la zi.|Hushify ist aktuell.|Hushify est à jour.|Hushify está actualizado.|Hushify è aggiornato.|Hushify está atualizado.|Hushify jest aktualny.|Hushify güncel.|Hushify は最新です。|Hushify 已是最新版本。|Hushify가 최신 버전입니다.
 No public release available.|Публічних релізів поки немає.|Nu există o versiune publică.|Keine öffentliche Version verfügbar.|Aucune version publique disponible.|No hay versiones públicas disponibles.|Nessuna versione pubblica disponibile.|Nenhuma versão pública disponível.|Brak publicznego wydania.|Herkese açık sürüm yok.|公開リリースはありません。|暂无公开版本。|공개 릴리스가 없습니다.
 Update failed. Try again later.|Не вдалося оновити. Спробуйте пізніше.|Actualizarea a eșuat. Încercați mai târziu.|Update fehlgeschlagen. Später erneut versuchen.|Échec de la mise à jour. Réessayez plus tard.|Error de actualización. Inténtalo más tarde.|Aggiornamento non riuscito. Riprova più tardi.|Falha na atualização. Tente mais tarde.|Aktualizacja nieudana. Spróbuj później.|Güncelleme başarısız. Daha sonra deneyin.|更新できませんでした。後でお試しください。|更新失败。请稍后重试。|업데이트 실패. 나중에 다시 시도하세요.
+Information|Інформація|Informații|Information|Information|Información|Informazioni|Informação|Informacje|Bilgi|情報|信息|정보
+Warning|Попередження|Avertisment|Warnung|Avertissement|Advertencia|Avviso|Aviso|Ostrzeżenie|Uyarı|警告|警告|경고
+Error|Помилка|Eroare|Fehler|Erreur|Error|Errore|Erro|Błąd|Hata|エラー|错误|오류
+Install|Встановити|Instalează|Installieren|Installer|Instalar|Installa|Instalar|Zainstaluj|Yükle|インストール|安装|설치
+Cancel|Скасувати|Anulează|Abbrechen|Annuler|Cancelar|Annulla|Cancelar|Anuluj|İptal|キャンセル|取消|취소

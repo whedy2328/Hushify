@@ -27,8 +27,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetFocus, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_RETURN, VK_SPACE,
-    VK_TAB, VK_UP,
+    EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
+    VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
@@ -56,6 +56,8 @@ const LANG_AUTO: usize = 3000;
 const LANG_BASE: usize = 3001;
 const LANGUAGE_POPUP_CLASS: PCWSTR = w!("HushifyLanguagePopup");
 const PROMPT_CLASS: PCWSTR = w!("HushifyPromptWindow");
+const MESSAGE_CLASS: PCWSTR = w!("HushifyMessageWindow");
+const MESSAGE_BODY: i32 = 310;
 const PROMPT_TITLE: i32 = 301;
 const PROMPT_APP: i32 = 302;
 const PROMPT_COUNT: i32 = 303;
@@ -893,9 +895,308 @@ unsafe fn tray_menu(hwnd: HWND, ui: &Ui) {
         let _ = DestroyMenu(menu);
     }
 }
+#[derive(Clone, Copy)]
+enum DialogTone {
+    Info,
+    Warning,
+    Error,
+}
+impl DialogTone {
+    fn color(self) -> COLORREF {
+        match self {
+            Self::Info => green(),
+            Self::Warning => amber(),
+            Self::Error => invalid_border(),
+        }
+    }
+    fn from_style(style: MESSAGEBOX_STYLE) -> Self {
+        match style.0 & 0xf0 {
+            0x10 => Self::Error,
+            0x30 => Self::Warning,
+            _ => Self::Info,
+        }
+    }
+}
+struct MessageDialog<'a> {
+    ui: &'a Ui,
+    tone: DialogTone,
+    height: i32,
+    result: Cell<Option<bool>>,
+}
+unsafe extern "system" fn message_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const MessageDialog<'_>;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let p = &*ptr;
+    let ui = p.ui;
+    match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            update_window_theme(hwnd);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            let mut client = RECT::default();
+            let _ = GetClientRect(hwnd, &mut client);
+            FillRect(dc, &client, ui.theme.bg());
+            round(
+                dc,
+                layout_rect(16, 57, 404, p.height - 12),
+                card(),
+                border(),
+                12,
+            );
+            smooth_pill(dc, layout_rect(24, 70, 31, 99), p.tone.color(), card());
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_CTLCOLORSTATIC => {
+            let dc = HDC(wp.0 as *mut _);
+            let id = GetDlgCtrlID(HWND(lp.0 as *mut _));
+            let root = id == HEADER;
+            SetTextColor(dc, fg());
+            SetBkColor(dc, if root { bg() } else { card() });
+            SetBkMode(dc, TRANSPARENT);
+            LRESULT(if root {
+                ui.theme.bg().0
+            } else {
+                ui.theme.card().0
+            } as isize)
+        }
+        WM_DRAWITEM => {
+            if lp.0 != 0 {
+                draw_button(ui, &*(lp.0 as *const DRAWITEMSTRUCT));
+            }
+            LRESULT(1)
+        }
+        WM_COMMAND => {
+            match (wp.0 & 0xffff) as i32 {
+                ACCEPT_NOTICE => {
+                    p.result.set(Some(true));
+                    let _ = DestroyWindow(hwnd);
+                }
+                DISMISS_NOTICE | 2 => {
+                    p.result.set(Some(false));
+                    let _ = DestroyWindow(hwnd);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            p.result.set(Some(false));
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+unsafe fn custom_message(
+    owner: HWND,
+    ui: &Ui,
+    title: &str,
+    txt: &str,
+    tone: DialogTone,
+    accept: &str,
+    cancel: Option<&str>,
+) -> Option<bool> {
+    let module = GetModuleHandleW(PCWSTR::null()).ok()?;
+    let instance = HINSTANCE(module.0);
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(message_proc),
+        hInstance: instance,
+        lpszClassName: MESSAGE_CLASS,
+        hIcon: ui.icon,
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+        ..Default::default()
+    };
+    let _ = RegisterClassW(&wc);
+    // Measure wrapped message text so every translation fits without clipping.
+    let mut body: Vec<u16> = txt.encode_utf16().collect();
+    let dc = GetDC(Some(owner));
+    let mut measured = rect(0, 0, 350, 0);
+    if !dc.0.is_null() {
+        let old_font = SelectObject(dc, HGDIOBJ(ui.theme.font.0));
+        DrawTextW(
+            dc,
+            &mut body,
+            &mut measured,
+            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
+        );
+        SelectObject(dc, old_font);
+        let _ = ReleaseDC(Some(owner), dc);
+    }
+    let body_height = (((measured.bottom - measured.top).max(0) * 100 + 93) / 94 + 14).max(47);
+    let height = 70 + body_height + 61;
+    let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+    let ex = WS_EX_DLGMODALFRAME;
+    let mut frame = rect(0, 0, 420, layout_y(height));
+    let _ = AdjustWindowRectEx(&mut frame, style, false, ex);
+    let width = frame.right - frame.left;
+    let full_height = frame.bottom - frame.top;
+    let mut r = RECT::default();
+    let _ = GetWindowRect(owner, &mut r);
+    let mut monitor = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let work = if GetMonitorInfoW(
+        MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+        &mut monitor,
+    )
+    .as_bool()
+    {
+        monitor.rcWork
+    } else {
+        r
+    };
+    if !IsWindowVisible(owner).as_bool() || IsIconic(owner).as_bool() {
+        r = work;
+    }
+    let x = ((r.left + r.right - width) / 2).clamp(work.left, (work.right - width).max(work.left));
+    let y = ((r.top + r.bottom - full_height) / 2)
+        .clamp(work.top, (work.bottom - full_height).max(work.top));
+    let hwnd = CreateWindowExW(
+        ex,
+        MESSAGE_CLASS,
+        w!("Hushify"),
+        style,
+        x,
+        y,
+        width,
+        full_height,
+        Some(owner),
+        None,
+        Some(instance),
+        None,
+    )
+    .ok()?;
+    update_window_theme(hwnd);
+    let corner = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        &corner as *const _ as *const std::ffi::c_void,
+        std::mem::size_of_val(&corner) as u32,
+    );
+    let dialog = Box::new(MessageDialog {
+        ui,
+        tone,
+        height,
+        result: Cell::new(None),
+    });
+    SetWindowLongPtrW(
+        hwnd,
+        GWLP_USERDATA,
+        (&*dialog as *const MessageDialog<'_>) as isize,
+    );
+    let t = &ui.theme;
+    label(hwnd, HEADER, 22, 10, 377, 38, t.title);
+    put(hwnd, HEADER, title);
+    label(hwnd, MESSAGE_BODY, 39, 70, 350, body_height, t.font);
+    put(hwnd, MESSAGE_BODY, txt);
+    let by = 70 + body_height + 7;
+    if let Some(cancel) = cancel {
+        button(hwnd, ACCEPT_NOTICE, 27, by, 178, 34, t.font);
+        button(hwnd, DISMISS_NOTICE, 213, by, 178, 34, t.font);
+        put(hwnd, DISMISS_NOTICE, cancel);
+    } else {
+        button(hwnd, ACCEPT_NOTICE, 251, by, 140, 34, t.font);
+    }
+    put(hwnd, ACCEPT_NOTICE, accept);
+    let previous = ui.question_open.replace(true);
+    let was_enabled = IsWindowEnabled(owner).as_bool();
+    if was_enabled {
+        let _ = EnableWindow(owner, false);
+    }
+    let _ = ShowWindow(hwnd, SW_SHOW);
+    let _ = SetForegroundWindow(hwnd);
+    if let Some(h) = item(
+        hwnd,
+        if cancel.is_some() {
+            DISMISS_NOTICE
+        } else {
+            ACCEPT_NOTICE
+        },
+    ) {
+        let _ = SetFocus(Some(h));
+    }
+    let mut msg = MSG::default();
+    while IsWindow(Some(hwnd)).as_bool() {
+        let status = GetMessageW(&mut msg, None, 0, 0).0;
+        if status <= 0 {
+            if status == 0 {
+                PostQuitMessage(msg.wParam.0 as i32);
+            }
+            break;
+        }
+        if msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd).as_bool()) {
+            match msg.wParam.0 as u16 {
+                key if key == VK_ESCAPE.0 => {
+                    dialog.result.set(Some(false));
+                    let _ = DestroyWindow(hwnd);
+                    continue;
+                }
+                key if key == VK_RETURN.0 => {
+                    let accept = cancel.is_none() || GetDlgCtrlID(GetFocus()) == ACCEPT_NOTICE;
+                    dialog.result.set(Some(accept));
+                    let _ = DestroyWindow(hwnd);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if !IsDialogMessageW(hwnd, &msg).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if IsWindow(Some(hwnd)).as_bool() {
+        let _ = DestroyWindow(hwnd);
+    }
+    if was_enabled && IsWindow(Some(owner)).as_bool() {
+        let _ = EnableWindow(owner, true);
+        let _ = SetForegroundWindow(owner);
+    }
+    ui.question_open.set(previous);
+    Some(dialog.result.get().unwrap_or(false))
+}
 unsafe fn message(hwnd: HWND, txt: &str, style: MESSAGEBOX_STYLE) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Ui;
+    if let Some(ui) = ptr.as_ref() {
+        let lang = ui.lang.get();
+        let tone = DialogTone::from_style(style);
+        let title = match tone {
+            DialogTone::Info => lang.text("Information", "Информация"),
+            DialogTone::Warning => lang.text("Warning", "Предупреждение"),
+            DialogTone::Error => lang.text("Error", "Ошибка"),
+        };
+        if custom_message(hwnd, ui, title, txt, tone, "OK", None).is_some() {
+            return;
+        }
+    }
+    // Only fallback when native window creation fails.
     let b = wide(txt);
     let _ = MessageBoxW(Some(hwnd), PCWSTR(b.as_ptr()), w!("Hushify"), style);
+}
+unsafe fn update_message(hwnd: HWND, ui: &Ui, txt: &str, style: MESSAGEBOX_STYLE) {
+    let title = ui.lang.get().text("Updates", "Обновления");
+    if custom_message(
+        hwnd,
+        ui,
+        title,
+        txt,
+        DialogTone::from_style(style),
+        "OK",
+        None,
+    )
+    .is_none()
+    {
+        message(hwnd, txt, style);
+    }
 }
 #[derive(Default)]
 struct UpdateState {
@@ -984,7 +1285,7 @@ unsafe fn begin_download(hwnd: HWND, ui: &Ui, r: Release, manual: bool) {
 }
 unsafe fn ask_update(hwnd: HWND, ui: &Ui, release: &Release) -> bool {
     let l = ui.lang.get();
-    let text = wide(&format!(
+    let text = format!(
         "{} {}\n\n{}",
         l.text(
             "New Hushify version available:",
@@ -995,16 +1296,17 @@ unsafe fn ask_update(hwnd: HWND, ui: &Ui, release: &Release) -> bool {
             "Install and restart Hushify?",
             "Установить и перезапустить Hushify?"
         )
-    ));
-    let previous = ui.question_open.replace(true);
-    let result = MessageBoxW(
-        Some(hwnd),
-        PCWSTR(text.as_ptr()),
-        w!("Hushify"),
-        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
-    ) == IDYES;
-    ui.question_open.set(previous);
-    result
+    );
+    custom_message(
+        hwnd,
+        ui,
+        l.text("Updates", "Обновления"),
+        &text,
+        DialogTone::Info,
+        l.text("Install", "Установить"),
+        Some(l.text("Cancel", "Отмена")),
+    )
+    .unwrap_or(false)
 }
 unsafe fn manual_update(hwnd: HWND, ui: &Ui) {
     let (release, staged, checking) = {
@@ -1117,8 +1419,9 @@ unsafe fn poll_update(hwnd: HWND, ui: &Ui) {
             UpdateResult::Checked(Ok(Check::Current)) => {
                 ui.updates.borrow_mut().available = None;
                 if manual {
-                    message(
+                    update_message(
                         hwnd,
+                        ui,
                         l.text(
                             "Hushify is up to date.",
                             "Установлена последняя версия Hushify.",
@@ -1129,8 +1432,9 @@ unsafe fn poll_update(hwnd: HWND, ui: &Ui) {
             }
             UpdateResult::Checked(Ok(Check::NoRelease)) => {
                 if manual {
-                    message(
+                    update_message(
                         hwnd,
+                        ui,
                         l.text(
                             "No public release available.",
                             "Публичных релизов пока нет.",
@@ -1144,8 +1448,9 @@ unsafe fn poll_update(hwnd: HWND, ui: &Ui) {
             }
             UpdateResult::Checked(Err(_)) | UpdateResult::Downloaded(Err(_)) => {
                 if manual {
-                    message(
+                    update_message(
                         hwnd,
+                        ui,
                         l.text(
                             "Update failed. Try again later.",
                             "Не удалось обновить. Повторите попытку позже.",
@@ -1176,8 +1481,9 @@ unsafe fn poll_update(hwnd: HWND, ui: &Ui) {
                     let _ = std::fs::remove_file(&path);
                     ui.updates.borrow_mut().staged = None;
                     if manual {
-                        message(
+                        update_message(
                             hwnd,
+                            ui,
                             l.text(
                                 "Update failed. Try again later.",
                                 "Не удалось обновить. Повторите попытку позже.",
